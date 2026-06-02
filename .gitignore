@@ -1,0 +1,8 @@
+# Real credentials — never commit
+src/config.h
+
+# PlatformIO build artefacts
+.pio/
+.pioenvs/
+.piolibdeps/
+src/idf_component.yml
