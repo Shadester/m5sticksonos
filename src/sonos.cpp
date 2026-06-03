@@ -78,24 +78,20 @@ String SonosClient::soapRequest(const char* action, const String& innerBody)
     char envelope[2048];
     snprintf(envelope, sizeof(envelope), SOAP_ENVELOPE, innerBody.c_str());
 
-    Serial.printf("[Sonos] %s -> %s\n", action, url.c_str());
     WiFiClient wifi;
-    wifi.setTimeout(6000); // socket-level read timeout (ms)
+    wifi.setTimeout(6000);
     HTTPClient http;
-    http.setConnectTimeout(5000); // 5 s TCP connect
-    http.setTimeout(6000);        // 6 s HTTP read
-    Serial.println("[Sonos] http.begin...");
+    http.setConnectTimeout(5000);
+    http.setTimeout(6000);
     http.begin(wifi, url);
     http.addHeader("Content-Type", "text/xml; charset=\"utf-8\"");
     http.addHeader("SOAPACTION", "\"" + soapAction + "\"");
-    Serial.println("[Sonos] http.POST...");
     int code = http.POST(envelope);
-    Serial.printf("[Sonos] POST done, code=%d\n", code);
     String body = "";
     if (code > 0) {
         body = http.getString();
     } else {
-        Serial.printf("[Sonos] SOAP %s failed: %d\n", action, code);
+        Serial.printf("[Sonos] %s failed: %d\n", action, code);
     }
     http.end();
     return body;
@@ -187,6 +183,7 @@ NowPlaying SonosClient::getNowPlaying()
     // Try standard track fields first
     np.title  = between(meta, "<dc:title>",   "</dc:title>");
     np.artist = between(meta, "<dc:creator>", "</dc:creator>");
+    np.album  = between(meta, "<upnp:album>", "</upnp:album>");
 
     // Radio streams often lack dc:creator; fall back to r:streamContent
     // which commonly holds "Artist - Title" from the radio station's metadata.
@@ -198,7 +195,7 @@ NowPlaying SonosClient::getNowPlaying()
                 np.artist = stream.substring(0, sep);
                 np.title  = stream.substring(sep + 3);
             } else {
-                np.title = stream; // whole string is the title
+                np.title = stream;
             }
         }
     }
@@ -206,8 +203,7 @@ NowPlaying SonosClient::getNowPlaying()
     // Final HTML-unescape of the individual fields (can be double-encoded)
     np.title  = htmlUnescape(np.title);
     np.artist = htmlUnescape(np.artist);
+    np.album  = htmlUnescape(np.album);
 
-    Serial.printf("[Sonos] title='%s' artist='%s' state=%d\n",
-                  np.title.c_str(), np.artist.c_str(), (int)np.state);
     return np;
 }

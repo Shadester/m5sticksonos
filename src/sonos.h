@@ -12,10 +12,12 @@ enum class TransportState {
 struct NowPlaying {
     String title;
     String artist;
+    String album;
     TransportState state;
 
     bool operator==(const NowPlaying& o) const {
-        return title == o.title && artist == o.artist && state == o.state;
+        return title == o.title && artist == o.artist &&
+               album == o.album && state == o.state;
     }
     bool operator!=(const NowPlaying& o) const { return !(*this == o); }
 };

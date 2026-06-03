@@ -9,15 +9,25 @@ public:
     // Call once after M5.begin()
     void begin();
 
-    // Re-renders the screen only if np differs from the last drawn state.
+    // Reset diff state so the next render() forces a full repaint.
+    // Call after waking from display sleep.
+    void invalidate();
+
+    // Re-renders track area only if np changed; always refreshes the status bar.
     void render(const NowPlaying& np);
+
+    // Refreshes only the top status strip (time + battery). Call ~1×/sec from loop().
+    void drawStatusBar();
 
     // Shows a full-screen status message (WiFi connecting, error, etc.)
     void showStatus(const String& msg);
 
 private:
     NowPlaying _last;
-    bool       _initialised = false;
+    bool       _initialised  = false;
+    int        _lastClockMin  = -1;
+    int32_t    _lastBatPct    = -2; // -2 = never drawn
+    bool       _lastCharging  = false;
 
     void drawScreen(const NowPlaying& np);
     void drawStateIcon(TransportState state, int x, int y, int size);
