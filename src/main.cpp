@@ -21,15 +21,14 @@ static unsigned long lastWifiRetry = 0;
 // ---------------------------------------------------------------------------
 // Power / sleep
 // ---------------------------------------------------------------------------
-// Stage 1 (20 s): screen off + CPU light sleep, WiFi associated.
+// Stage 1 (15 s): screen off + CPU light sleep, WiFi associated.
 //   Button press wakes instantly; no reconnect needed.
-// Stage 2 (5 min): deep sleep, everything off.
-//   Button A reboots the device.
-static const unsigned long DISPLAY_SLEEP_MS = 20UL * 1000;      // 20 s
-static const unsigned long DEEP_SLEEP_MS    = 5UL * 60 * 1000;  // 5 min
-static const uint64_t      LIGHT_SLEEP_TICK_US = 30ULL * 1000 * 1000; // 30 s timer tick
+// Stage 2 (30 s): deep sleep, everything off.
+//   Button A reboots the device (~3–5 s WiFi reconnect on first press).
+static const unsigned long DISPLAY_SLEEP_MS = 15UL * 1000;  // 15 s
+static const unsigned long DEEP_SLEEP_MS    = 30UL * 1000;  // 30 s
 
-static const uint8_t    NORMAL_BRIGHTNESS = 90;
+static const uint8_t    NORMAL_BRIGHTNESS = 40;  // dimmer = less current
 static const gpio_num_t BTN_A_GPIO        = GPIO_NUM_11; // active-low
 static const gpio_num_t BTN_B_GPIO        = GPIO_NUM_12; // active-low
 static const gpio_num_t HOLD_GPIO         = GPIO_NUM_4;  // board HOLD pin
@@ -141,6 +140,9 @@ void setup()
 
     connectWiFi();
 
+    // 80 MHz is the documented WiFi minimum; roughly halves CPU current vs 240 MHz.
+    setCpuFrequencyMhz(80);
+
     if (WiFi.status() == WL_CONNECTED) {
         configTime(0, 0, "pool.ntp.org");
         setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
@@ -187,7 +189,13 @@ void loop()
         gpio_wakeup_enable(BTN_A_GPIO, GPIO_INTR_LOW_LEVEL);
         gpio_wakeup_enable(BTN_B_GPIO, GPIO_INTR_LOW_LEVEL);
         esp_sleep_enable_gpio_wakeup();
-        esp_sleep_enable_timer_wakeup(LIGHT_SLEEP_TICK_US);
+        // Sleep until the deep-sleep deadline (or a button press wakes us early).
+        idle = millis() - lastActivityAt;
+        uint64_t remainUs = (DEEP_SLEEP_MS > idle)
+                            ? (uint64_t)(DEEP_SLEEP_MS - idle) * 1000ULL
+                            : 1000ULL;
+        if (remainUs < 500000ULL) remainUs = 500000ULL; // 500 ms floor
+        esp_sleep_enable_timer_wakeup(remainUs);
         esp_light_sleep_start(); // returns here on wake
 
         M5.update();
