@@ -33,6 +33,7 @@ void SonosUI::invalidate()
 void SonosUI::begin()
 {
     M5.Display.setRotation(1);       // landscape, button on right
+    M5.Display.setBrightness(90);    // reasonable brightness; conserves battery
     M5.Display.fillScreen(BG_COLOR);
     _initialised = true;
 }
