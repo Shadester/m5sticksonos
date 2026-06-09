@@ -5,20 +5,22 @@
 // Colour palette
 static const uint32_t BG_COLOR      = 0x1a1a2e; // deep navy
 static const uint32_t TITLE_COLOR   = 0xffffff; // white
-static const uint32_t ARTIST_COLOR  = 0x888888; // medium grey
-static const uint32_t ALBUM_COLOR   = 0x555555; // dim grey
+static const uint32_t ARTIST_COLOR  = 0xbbbbbb; // light grey
+static const uint32_t ALBUM_COLOR   = 0x666666; // dim grey
 static const uint32_t PLAY_COLOR    = 0x00e676; // green
 static const uint32_t PAUSE_COLOR   = 0xffa726; // amber
 static const uint32_t STOP_COLOR    = 0x78909c; // steel blue-grey
 static const uint32_t BAT_OK_COLOR  = 0x00e676; // green  (> 20 %)
 static const uint32_t BAT_LOW_COLOR = 0xff5252; // red   (<= 20 %)
 static const uint32_t BAR_COLOR     = 0x333355; // subtle separator
+static const uint32_t PROG_BG_COLOR = 0x333355; // progress bar track
 
 // Layout constants (240 × 135 landscape)
-static const int STATUS_H   = 18; // status strip height (y 0..STATUS_H-1), size-2 text
-static const int CONTENT_Y0 = STATUS_H + 2; // first pixel of content area
-static const int ICON_CX    = 28; // icon column centre-x
-static const int TEXT_X     = 56; // text column start-x
+static const int STATUS_H   = 18;          // status strip height
+static const int CONTENT_Y0 = STATUS_H + 2;
+static const int TEXT_X0    = 4;           // full-width text column start
+static const int PROG_H     = 5;           // progress bar height (px)
+static const int PROG_Y     = 135 - PROG_H; // pinned to bottom row
 
 // ---------------------------------------------------------------------------
 // Initialisation
@@ -28,6 +30,7 @@ void SonosUI::invalidate()
     _last         = NowPlaying{};
     _lastClockMin = -1;
     _lastBatPct   = -2;
+    _lastFillW    = -1;
 }
 
 void SonosUI::begin()
@@ -47,9 +50,11 @@ void SonosUI::render(const NowPlaying& np)
     if (!_initialised) return;
     if (np != _last) {
         _last = np;
-        drawScreen(np);
+        drawScreen(np); // also calls drawStatusBar + drawProgressBar inside
+    } else {
+        drawStatusBar();
+        drawProgressBar(np);
     }
-    drawStatusBar(); // always refresh time/battery
 }
 
 void SonosUI::showStatus(const String& msg)
@@ -57,13 +62,14 @@ void SonosUI::showStatus(const String& msg)
     if (!_initialised) return;
     M5.Display.fillScreen(BG_COLOR);
     M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-    M5.Display.setFont(&fonts::DejaVu18); // status strings may contain UTF-8 (…)
+    M5.Display.setFont(&fonts::DejaVu18);
     M5.Display.setTextSize(1);
     M5.Display.setCursor(4, 60);
     M5.Display.print(msg);
-    _last        = NowPlaying{};
-    _lastClockMin = -1; // force status bar repaint after this
+    _last         = NowPlaying{};
+    _lastClockMin = -1;
     _lastBatPct   = -2;
+    _lastFillW    = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -76,14 +82,11 @@ void SonosUI::drawStatusBar()
     struct tm t;
     bool      timeSynced = getLocalTime(&t, 0);
     int       curMin     = timeSynced ? t.tm_hour * 60 + t.tm_min : -1;
-    // Average 5 samples to reduce ADC noise (M5PM1 has no hardware fuel gauge)
     int32_t batSum = 0;
     for (int i = 0; i < 5; i++) batSum += M5.Power.getBatteryLevel();
-    int32_t   batPct  = batSum / 5;
+    int32_t   batPct   = batSum / 5;
     bool      charging = M5.Power.isCharging();
 
-    // Early exit when nothing meaningful changed.
-    // Battery uses a 5% hysteresis to suppress ADC noise flicker.
     bool batChanged = (charging != _lastCharging) ||
                       (batPct < 0 && _lastBatPct >= 0) ||
                       (batPct >= 0 && abs(batPct - _lastBatPct) >= 5);
@@ -92,19 +95,19 @@ void SonosUI::drawStatusBar()
     _lastBatPct   = batPct;
     _lastCharging = charging;
 
-    const int W = M5.Display.width(); // 240
+    const int W = M5.Display.width();
 
-    // Clear strip and draw separator
     M5.Display.fillRect(0, 0, W, STATUS_H, BG_COLOR);
     M5.Display.drawFastHLine(0, STATUS_H, W, BAR_COLOR);
 
-    // Content area switches fonts; the strip relies on Font0 metrics (12px/char)
+    // --- State glyph (top-left) ---
+    drawStateIcon(_last.state, 8, STATUS_H / 2, 7);
+
+    // --- Clock (left, after glyph) ---
     M5.Display.setFont(&fonts::Font0);
     M5.Display.setTextSize(2);
-
-    // --- Clock (left) ---
     M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-    M5.Display.setCursor(2, 1);
+    M5.Display.setCursor(22, 1);
     if (timeSynced) {
         char buf[6];
         snprintf(buf, sizeof(buf), "%02d:%02d", t.tm_hour, t.tm_min);
@@ -123,7 +126,7 @@ void SonosUI::drawStatusBar()
         }
         uint32_t col = (batPct <= 20) ? BAT_LOW_COLOR : BAT_OK_COLOR;
         M5.Display.setTextColor(col, BG_COLOR);
-        int textW = strlen(buf) * 12; // size-2 chars are 12px wide
+        int textW = strlen(buf) * 12;
         M5.Display.setCursor(W - textW - 2, 1);
         M5.Display.print(buf);
     }
@@ -135,42 +138,105 @@ void SonosUI::drawStatusBar()
 
 void SonosUI::drawScreen(const NowPlaying& np)
 {
-    const int W        = M5.Display.width();  // 240
-    const int H        = M5.Display.height(); // 135
-    const int CONTENT_H = H - CONTENT_Y0;
-    const int TEXT_W   = W - TEXT_X - 4;
+    const int W = M5.Display.width();   // 240
+    const int H = M5.Display.height();  // 135
+    const int TEXT_W = W - TEXT_X0 - 4;
+    // Content area sits between the status bar separator and the progress bar.
+    const int CONTENT_Y1 = PROG_Y - 2;          // bottom of content (exclusive)
+    const int CONTENT_H  = CONTENT_Y1 - CONTENT_Y0;
 
-    // Clear content area only (preserve status strip drawn by drawStatusBar)
-    M5.Display.fillRect(0, CONTENT_Y0, W, CONTENT_H, BG_COLOR);
+    M5.Display.fillRect(0, CONTENT_Y0, W, H - CONTENT_Y0, BG_COLOR);
 
-    // --- Icon (vertically centred in content area) ---
-    int iconCY = CONTENT_Y0 + CONTENT_H / 2;
-    drawStateIcon(np.state, ICON_CX, iconCY, 18);
+    // Pre-measure how many lines title will occupy so we can centre the block.
+    M5.Display.setFont(&fonts::DejaVu24);
+    M5.Display.setTextSize(1);
+    const int titleH  = M5.Display.fontHeight(); // px per line
+    M5.Display.setFont(&fonts::DejaVu18);
+    const int artistH = M5.Display.fontHeight();
+    M5.Display.setFont(&fonts::DejaVu12);
+    const int albumH  = M5.Display.fontHeight();
 
-    // --- Text column ---
-    int y = CONTENT_Y0 + 4;
+    // Decide title line count (1 or 2) by measuring the first word fit.
+    const String& titleStr = np.title.length() > 0 ? np.title : "(no title)";
+    M5.Display.setFont(&fonts::DejaVu24);
+    M5.Display.setTextSize(1);
+    int titleLines = (M5.Display.textWidth(titleStr) <= TEXT_W) ? 1 : 2;
 
-    // Title (2 lines max)
+    const int GAP = 3;
+    const bool showArtist = np.artist.length() > 0;
+    const bool showAlbum  = np.album.length()  > 0;
+
+    int blockH = titleLines * titleH
+               + (showArtist ? GAP + artistH : 0)
+               + (showAlbum  ? GAP + albumH  : 0);
+
+    // Vertically centre the block in the content area.
+    int y = CONTENT_Y0 + (CONTENT_H - blockH) / 2;
+    if (y < CONTENT_Y0 + 2) y = CONTENT_Y0 + 2;
+
+    // Title — DejaVu24, white, up to 2 lines
     M5.Display.setTextColor(TITLE_COLOR, BG_COLOR);
-    drawWrapped(np.title.length() > 0 ? np.title : "(no title)",
-                TEXT_X, y, TEXT_W, 2, &fonts::DejaVu18);
+    drawWrapped(titleStr, TEXT_X0, y, TEXT_W, 2, &fonts::DejaVu24);
 
-    y += 3;
+    // Artist — DejaVu18, light grey, 1 line
+    if (showArtist) {
+        y += GAP;
+        M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
+        drawWrapped(np.artist, TEXT_X0, y, TEXT_W, 1, &fonts::DejaVu18);
+    }
 
-    // Artist (1 line)
-    M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-    drawWrapped(np.artist, TEXT_X, y, TEXT_W, 1, &fonts::DejaVu18);
+    // Album — DejaVu12, dim, 1 line
+    if (showAlbum) {
+        y += GAP;
+        M5.Display.setTextColor(ALBUM_COLOR, BG_COLOR);
+        drawWrapped(np.album, TEXT_X0, y, TEXT_W, 1, &fonts::DejaVu12);
+    }
 
-    y += 3;
-
-    // Album (dimmer, 2 lines)
-    M5.Display.setTextColor(ALBUM_COLOR, BG_COLOR);
-    drawWrapped(np.album, TEXT_X, y, TEXT_W, 2, &fonts::DejaVu18);
-
-    // Repaint status bar over the freshly cleared screen
+    // Force full repaint of status bar and progress bar.
     _lastClockMin = -1;
     _lastBatPct   = -2;
+    _lastFillW    = -1;
     drawStatusBar();
+    drawProgressBar(np);
+}
+
+// ---------------------------------------------------------------------------
+// Progress bar (full-width, bottom of screen)
+// ---------------------------------------------------------------------------
+
+void SonosUI::drawProgressBar(const NowPlaying& np)
+{
+    if (!_initialised) return;
+
+    const int W = M5.Display.width();
+
+    if (np.durationSec <= 0) {
+        // No duration (stream / unknown) — clear the bar area and reset.
+        if (_lastFillW != 0) {
+            M5.Display.fillRect(0, PROG_Y, W, PROG_H, BG_COLOR);
+            _lastFillW = 0;
+        }
+        return;
+    }
+
+    int elapsed = np.elapsedSec >= 0 ? np.elapsedSec : 0;
+    if (elapsed > np.durationSec) elapsed = np.durationSec;
+    int fillW = (int)((long)elapsed * W / np.durationSec);
+    if (fillW > W) fillW = W;
+
+    if (fillW == _lastFillW) return; // nothing changed, skip redraw
+    _lastFillW = fillW;
+
+    // State colour for the filled portion; dim colour for the track.
+    uint32_t fillCol;
+    switch (np.state) {
+        case TransportState::PLAYING: fillCol = PLAY_COLOR;  break;
+        case TransportState::PAUSED:  fillCol = PAUSE_COLOR; break;
+        default:                      fillCol = STOP_COLOR;  break;
+    }
+
+    if (fillW > 0)   M5.Display.fillRect(0,      PROG_Y, fillW,    PROG_H, fillCol);
+    if (fillW < W)   M5.Display.fillRect(fillW,  PROG_Y, W - fillW, PROG_H, PROG_BG_COLOR);
 }
 
 // ---------------------------------------------------------------------------

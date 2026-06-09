@@ -115,6 +115,22 @@ TransportState SonosClient::parseState(const String& raw)
     return TransportState::UNKNOWN;
 }
 
+// Converts "H:MM:SS" to total seconds; returns -1 on empty / NOT_IMPLEMENTED / 0:00:00.
+static int hmsToSeconds(const String& hms)
+{
+    if (hms.length() == 0 || hms == "NOT_IMPLEMENTED") return -1;
+    int h = 0, m = 0, s = 0;
+    int c1 = hms.indexOf(':');
+    if (c1 < 0) return -1;
+    int c2 = hms.indexOf(':', c1 + 1);
+    if (c2 < 0) return -1;
+    h = hms.substring(0, c1).toInt();
+    m = hms.substring(c1 + 1, c2).toInt();
+    s = hms.substring(c2 + 1).toInt();
+    int total = h * 3600 + m * 60 + s;
+    return total > 0 ? total : -1; // 0:00:00 = no duration info
+}
+
 // Posts a SOAP action to AVTransport and returns the response body.
 // Returns empty string on failure.
 String SonosClient::soapRequest(const char* action, const String& innerBody)
@@ -237,6 +253,10 @@ NowPlaying SonosClient::getNowPlaying()
     // deduce paused/stopped from position info context.  Do a quick
     // GetTransportInfo call to fill state correctly.
     np.state = getState();
+
+    // Progress: RelTime and TrackDuration are top-level elements in the response
+    np.elapsedSec  = hmsToSeconds(between(resp, "<RelTime>",       "</RelTime>"));
+    np.durationSec = hmsToSeconds(between(resp, "<TrackDuration>", "</TrackDuration>"));
 
     // Extract and HTML-unescape the DIDL-Lite metadata blob
     String meta = between(resp, "<TrackMetaData>", "</TrackMetaData>");

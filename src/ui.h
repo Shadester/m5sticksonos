@@ -28,8 +28,10 @@ private:
     int        _lastClockMin  = -1;
     int32_t    _lastBatPct    = -2; // -2 = never drawn
     bool       _lastCharging  = false;
+    int        _lastFillW     = -1; // -1 = never drawn
 
     void drawScreen(const NowPlaying& np);
+    void drawProgressBar(const NowPlaying& np);
     void drawStateIcon(TransportState state, int x, int y, int size);
 
     // Wraps text into at most maxLines lines of maxWidth pixels each.
