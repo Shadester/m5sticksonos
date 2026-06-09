@@ -63,7 +63,7 @@ static bool connectWiFi()
         delay(200);
     }
     Serial.printf("[WiFi] Connected, IP: %s\n", WiFi.localIP().toString().c_str());
-    WiFi.setSleep(true);                    // modem power-save
+    WiFi.setSleep(WIFI_PS_MAX_MODEM);       // radio wakes only at DTIM beacons
     WiFi.setTxPower(WIFI_POWER_11dBm);      // ~11 dBm; speaker/router is nearby
     return true;
 }
@@ -173,7 +173,7 @@ void loop()
 
     unsigned long idle = millis() - lastActivityAt;
 
-    // --- Stage 2: deep sleep after 5 min total inactivity ---
+    // --- Stage 2: deep sleep after DEEP_SLEEP_MS total inactivity ---
     if (idle >= DEEP_SLEEP_MS) {
         enterDeepSleep();
         return;
@@ -235,7 +235,7 @@ void loop()
         markActivity();
     }
 
-    // --- Stage 1 trigger: display sleep after 1 min idle ---
+    // --- Stage 1 trigger: display sleep after DISPLAY_SLEEP_MS idle ---
     if (idle >= DISPLAY_SLEEP_MS) {
         enterDisplaySleep();
         return;

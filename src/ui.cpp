@@ -57,7 +57,8 @@ void SonosUI::showStatus(const String& msg)
     if (!_initialised) return;
     M5.Display.fillScreen(BG_COLOR);
     M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-    M5.Display.setTextSize(2);
+    M5.Display.setFont(&fonts::DejaVu18); // status strings may contain UTF-8 (…)
+    M5.Display.setTextSize(1);
     M5.Display.setCursor(4, 60);
     M5.Display.print(msg);
     _last        = NowPlaying{};
@@ -97,6 +98,8 @@ void SonosUI::drawStatusBar()
     M5.Display.fillRect(0, 0, W, STATUS_H, BG_COLOR);
     M5.Display.drawFastHLine(0, STATUS_H, W, BAR_COLOR);
 
+    // Content area switches fonts; the strip relies on Font0 metrics (12px/char)
+    M5.Display.setFont(&fonts::Font0);
     M5.Display.setTextSize(2);
 
     // --- Clock (left) ---
@@ -147,22 +150,22 @@ void SonosUI::drawScreen(const NowPlaying& np)
     // --- Text column ---
     int y = CONTENT_Y0 + 4;
 
-    // Title (size 2, bold, 2 lines max)
+    // Title (2 lines max)
     M5.Display.setTextColor(TITLE_COLOR, BG_COLOR);
     drawWrapped(np.title.length() > 0 ? np.title : "(no title)",
-                TEXT_X, y, TEXT_W, 2, 2);
+                TEXT_X, y, TEXT_W, 2, &fonts::DejaVu18);
 
     y += 3;
 
-    // Artist (size 2, 1 line)
+    // Artist (1 line)
     M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-    drawWrapped(np.artist, TEXT_X, y, TEXT_W, 1, 2);
+    drawWrapped(np.artist, TEXT_X, y, TEXT_W, 1, &fonts::DejaVu12);
 
     y += 3;
 
-    // Album (size 2, dimmer, 2 lines)
+    // Album (dimmer, 2 lines)
     M5.Display.setTextColor(ALBUM_COLOR, BG_COLOR);
-    drawWrapped(np.album, TEXT_X, y, TEXT_W, 2, 2);
+    drawWrapped(np.album, TEXT_X, y, TEXT_W, 2, &fonts::DejaVu12);
 
     // Repaint status bar over the freshly cleared screen
     _lastClockMin = -1;
@@ -199,46 +202,71 @@ void SonosUI::drawStateIcon(TransportState state, int cx, int cy, int size)
     }
 }
 
-int SonosUI::drawWrapped(const String& text, int x, int& cursorY,
-                          int maxWidth, int maxLines, uint8_t textSize)
+// Byte index of the next UTF-8 character boundary after index i.
+static int nextCharBoundary(const String& s, int i)
 {
-    M5.Display.setTextSize(textSize);
-    const int charW       = 6 * textSize;
-    const int lineH       = 8 * textSize;
-    const int charsPerLine = maxWidth / charW;
+    i++;
+    while (i < (int)s.length() && (s[i] & 0xC0) == 0x80) i++;
+    return i;
+}
+
+// Byte index of the previous UTF-8 character boundary before index i.
+static int prevCharBoundary(const String& s, int i)
+{
+    i--;
+    while (i > 0 && (s[i] & 0xC0) == 0x80) i--;
+    return i;
+}
+
+int SonosUI::drawWrapped(const String& text, int x, int& cursorY,
+                          int maxWidth, int maxLines, const lgfx::IFont* font)
+{
+    M5.Display.setFont(font);
+    M5.Display.setTextSize(1);
+    const int lineH = M5.Display.fontHeight();
 
     if (text.length() == 0) return 0;
 
-    int lines   = 0;
-    int start   = 0;
-    int textLen = (int)text.length();
+    int       lines = 0;
+    int       pos   = 0;
+    const int len   = (int)text.length();
 
-    while (start < textLen && lines < maxLines) {
-        int remaining = textLen - start;
-        int take      = min(remaining, charsPerLine);
+    while (pos < len && lines < maxLines) {
+        if (text[pos] == ' ') { pos++; continue; }
 
-        if (remaining > charsPerLine) {
-            int spacePos = -1;
-            for (int i = start + take - 1; i > start; i--) {
-                if (text[i] == ' ') { spacePos = i; break; }
-            }
-            if (spacePos > start) take = spacePos - start;
+        // Longest prefix of the remaining text that fits in maxWidth,
+        // advancing one UTF-8 character at a time so multi-byte
+        // characters are never split.
+        int end     = pos;
+        int breakAt = -1; // last space inside the fitting prefix
+        while (end < len) {
+            int next = nextCharBoundary(text, end);
+            if (M5.Display.textWidth(text.substring(pos, next)) > maxWidth) break;
+            if (text[end] == ' ') breakAt = end;
+            end = next;
         }
+        if (end == pos) end = nextCharBoundary(text, pos); // guarantee progress
 
-        String chunk = text.substring(start, start + take);
-
-        if (lines == maxLines - 1 && start + take < textLen) {
-            if ((int)chunk.length() > charsPerLine - 1)
-                chunk = chunk.substring(0, charsPerLine - 1);
-            chunk += "\x85";
+        String chunk;
+        if (end >= len) {                   // remainder fits entirely
+            chunk = text.substring(pos, len);
+            pos   = len;
+        } else if (lines == maxLines - 1) { // out of lines: truncate + ellipsis
+            while (end > pos &&
+                   M5.Display.textWidth(text.substring(pos, end) + "…") > maxWidth) {
+                end = prevCharBoundary(text, end);
+            }
+            chunk = text.substring(pos, end) + "…";
+            pos   = len;
+        } else {
+            if (breakAt > pos) end = breakAt; // prefer word boundary
+            chunk = text.substring(pos, end);
+            pos   = end;
         }
 
         M5.Display.setCursor(x, cursorY);
         M5.Display.print(chunk);
         cursorY += lineH;
-
-        start += take;
-        if (start < textLen && text[start] == ' ') start++;
         lines++;
     }
     return lines;

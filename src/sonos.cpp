@@ -30,14 +30,79 @@ String SonosClient::between(const String& src,
     return src.substring(start, end);
 }
 
+// Appends a Unicode code point to out as UTF-8.
+static void appendUtf8(String& out, uint32_t cp)
+{
+    if (cp < 0x80) {
+        out += (char)cp;
+    } else if (cp < 0x800) {
+        out += (char)(0xC0 | (cp >> 6));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += (char)(0xE0 | (cp >> 12));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else {
+        out += (char)(0xF0 | (cp >> 18));
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+// Decodes numeric character references (&#39; / &#xE9;) into UTF-8.
+// Invalid or unterminated references are kept literally.
+static String decodeNumericEntities(const String& s)
+{
+    int amp = s.indexOf("&#");
+    if (amp < 0) return s;
+
+    String out;
+    out.reserve(s.length());
+    int pos = 0;
+    while (amp >= 0) {
+        out += s.substring(pos, amp);
+        int  i   = amp + 2;
+        bool hex = (i < (int)s.length() && (s[i] == 'x' || s[i] == 'X'));
+        if (hex) i++;
+        uint32_t cp = 0;
+        int digits = 0;
+        while (i < (int)s.length() && digits < 7) {
+            char c = s[i];
+            int  v;
+            if      (c >= '0' && c <= '9')        v = c - '0';
+            else if (hex && c >= 'a' && c <= 'f') v = c - 'a' + 10;
+            else if (hex && c >= 'A' && c <= 'F') v = c - 'A' + 10;
+            else break;
+            cp = cp * (hex ? 16 : 10) + v;
+            i++; digits++;
+        }
+        if (digits > 0 && i < (int)s.length() && s[i] == ';' &&
+            cp > 0 && cp <= 0x10FFFF) {
+            appendUtf8(out, cp);
+            pos = i + 1;
+        } else {
+            out += "&#";
+            pos = amp + 2;
+        }
+        amp = s.indexOf("&#", pos);
+    }
+    out += s.substring(pos);
+    return out;
+}
+
 String SonosClient::htmlUnescape(const String& s)
 {
     String r = s;
-    r.replace("&amp;",  "&");
     r.replace("&lt;",   "<");
     r.replace("&gt;",   ">");
     r.replace("&quot;", "\"");
     r.replace("&apos;", "'");
+    r = decodeNumericEntities(r);
+    // &amp; must go last so each call strips exactly one escape level
+    // (the DIDL blob is double-encoded inside the SOAP response, and this
+    // function is applied once to the blob and once to the fields).
+    r.replace("&amp;",  "&");
     return r;
 }
 
