@@ -63,7 +63,8 @@ static bool connectWiFi()
         delay(200);
     }
     Serial.printf("[WiFi] Connected, IP: %s\n", WiFi.localIP().toString().c_str());
-    WiFi.setSleep(true); // modem power-save
+    WiFi.setSleep(true);                    // modem power-save
+    WiFi.setTxPower(WIFI_POWER_11dBm);      // ~11 dBm; speaker/router is nearby
     return true;
 }
 
@@ -131,6 +132,9 @@ static void enterDeepSleep()
 void setup()
 {
     auto cfg = M5.config();
+    cfg.internal_imu = false;   // unused — stops continuous IMU sampling current
+    cfg.internal_mic = false;   // unused
+    cfg.internal_spk = false;   // unused — avoids powering the amp rail
     M5.begin(cfg);
 
     Serial.begin(115200);
