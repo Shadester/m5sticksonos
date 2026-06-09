@@ -1,70 +1,105 @@
 # M5Stick Sonos Remote
 
-Turns an M5Stick into a Sonos wall/desk remote. Shows the currently-playing track and artist; toggles play/pause on the front button; skips tracks on the side button.
+A tiny Sonos remote that sits on your desk or sticks to a wall. Shows the current track, artist, album, and a live progress bar. Front button plays/pauses; side button skips.
 
-Communicates directly with the Sonos speaker over the LAN using the UPnP/SOAP API (port 1400) — no cloud, no Sonos account.
+Talks directly to the Sonos speaker over the local network using the UPnP/SOAP API (port 1400) — no cloud, no Sonos account, no intermediary.
+
+---
+
+## Features
+
+- **Now playing** — track title, artist, and album with proper UTF-8 rendering (handles `å ä ö é ʼ …`)
+- **Progress bar** — live track position, updated every 3 seconds; hides automatically for radio streams
+- **Transport state** — ▶ / ⏸ / ■ glyph in the status bar, colored green / amber / grey
+- **Clock & battery** — status strip always shows time and battery level
+- **Two-stage sleep** — screen off after 15 s idle, deep sleep after 30 s; front button wakes
+- **Low power** — 80 MHz CPU, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power
+
+---
 
 ## Hardware
 
-Any M5StickC-family device. Started with `m5stick-c-plus2` as the PlatformIO board ID — confirm the correct board on first flash (see below).
+Any **M5StickC S3** (or compatible M5Stick with an ESP32-S3). The PlatformIO environment targets `esp32-s3-devkitc-1` with M5 S3 build flags. On first boot, check serial output for the M5Unified auto-detected model and update `platformio.ini` if needed.
 
 | Button | Action |
-|---|---|
-| Front (M5 logo) | Play / Pause toggle |
+|--------|--------|
+| Front (M5 logo) | Play / Pause |
 | Side / top edge | Next track |
 
-## Prerequisites
+---
 
-- [PlatformIO](https://platformio.org/) — install the CLI (`pip install platformio`) or the VS Code extension.
-- The device connected via USB-C.
+## Setup
 
-## Config
+### 1. Prerequisites
 
-Copy `src/config.example.h` to `src/config.h` (gitignored) and fill in your values:
+- [PlatformIO](https://platformio.org/) — CLI (`pip install platformio`) or VS Code extension
+- USB-C cable to flash the device
+
+### 2. Config
+
+Copy `src/config.example.h` to `src/config.h` (it is gitignored) and fill in your values:
 
 ```c
 #define WIFI_SSID     "YourSSID"
 #define WIFI_PASSWORD "YourPassword"
-#define SONOS_IP      "192.168.1.x"   // see below
+#define SONOS_IP      "192.168.1.x"   // IP of the group coordinator speaker
 #define SONOS_PORT    1400
 ```
 
-**Finding your speaker's IP:** open the Sonos app → Settings → System → [room name] → About. Or check your router's DHCP leases. It's worth reserving a static lease for the speaker so the IP stays stable.
+**Finding your speaker's IP:** Sonos app → Settings → System → [room] → About. It is worth setting a DHCP reservation so the IP never changes.
+
+**Group coordinator:** If your speakers are grouped, `SONOS_IP` must point to the *coordinator* — the speaker that controls playback for the group. If metadata is blank or wrong, this is the likely cause. The Sonos app shows which speaker is the coordinator in the group view.
+
+### 3. Pre-flash sanity check
+
+Confirm the speaker is reachable from your computer before flashing:
+
+```bash
+curl -s -X POST http://192.168.1.x:1400/MediaRenderer/AVTransport/Control \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPACTION: "urn:schemas-upnp-org:service:AVTransport:1#GetTransportInfo"' \
+  -d '<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+            s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+  <s:Body>
+    <u:GetTransportInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+      <InstanceID>0</InstanceID>
+    </u:GetTransportInfo>
+  </s:Body>
+</s:Envelope>'
+```
+
+A valid response contains `<CurrentTransportState>PLAYING</CurrentTransportState>` (or `PAUSED_PLAYBACK` / `STOPPED`).
+
+---
 
 ## Build & Flash
 
 ```bash
-# Compile only
-pio run
-
-# Compile and flash (device must be connected)
-pio run -t upload
-
-# Open serial monitor (115200 baud) — shows WiFi status, SOAP calls, errors
-pio device monitor
-
-# Compile, flash, and monitor in one shot
-pio run -t upload && pio device monitor
+pio run                                  # compile only
+pio run -t upload                        # compile + flash
+pio device monitor                       # serial monitor (115200 baud)
+pio run -t upload && pio device monitor  # flash + monitor in one shot
 ```
 
-On first boot, watch serial for the line `[Boot] M5 Sonos Remote starting` and the M5Unified auto-detected model name. If the reported model does not match `m5stick-c-plus2`, update the `board` field in `platformio.ini`.
+If `platformio.ini` changes (board ID, new library), run `pio run` once first to let PlatformIO fetch dependencies before flashing.
 
-## Pre-flash sanity check
+---
 
-Confirm the Sonos endpoint is reachable before flashing. From any computer on the same LAN:
+## How it works
 
-```bash
-curl -s -X POST http://192.168.1.50:1400/MediaRenderer/AVTransport/Control \
-  -H 'Content-Type: text/xml; charset="utf-8"' \
-  -H 'SOAPACTION: "urn:schemas-upnp-org:service:AVTransport:1#GetTransportInfo"' \
-  -d '<?xml version="1.0" encoding="utf-8"?>
-<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-  <s:Body><u:GetTransportInfo xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:GetTransportInfo></s:Body>
-</s:Envelope>'
-```
+The firmware is three thin layers over M5Unified + Arduino WiFi:
 
-A valid response contains `<CurrentTransportState>PLAYING</CurrentTransportState>` (or `PAUSED_PLAYBACK`, `STOPPED`).
+| Layer | Files | Responsibility |
+|-------|-------|----------------|
+| Sonos client | `src/sonos.h / .cpp` | HTTP POST SOAP requests to port 1400; parses DIDL-Lite metadata and progress |
+| UI renderer | `src/ui.h / .cpp` | Drives the 240 × 135 display; diff-based redraws to avoid flicker |
+| Glue | `src/main.cpp` | Button handling, WiFi watchdog, sleep state machine |
 
-## Group coordinator note
+The Sonos API returns track metadata as a double-encoded DIDL-Lite XML blob inside a SOAP envelope. The client HTML-unescapes it at two levels (blob, then fields), decodes numeric character references (`&#233;` → é, `&#x2019;` → '), and falls back to `<r:streamContent>` for radio streams. No XML library — just string helpers — to keep the flash footprint small.
 
-If the kitchen speaker is grouped with others, you must point `SONOS_IP` at the **group coordinator** — the one speaker that actually controls playback for the group. The coordinator is usually the speaker you added other speakers to. If metadata shows blank or the wrong track, this is likely why; open the Sonos app, disband and re-create the group, and check which unit becomes the coordinator.
+---
+
+## License
+
+MIT
