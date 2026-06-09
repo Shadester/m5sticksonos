@@ -2,16 +2,6 @@
 #include <HTTPClient.h>
 #include <WiFiClient.h>
 
-// ---------------------------------------------------------------------------
-// SOAP envelope template — action name and inner body are injected
-// ---------------------------------------------------------------------------
-static const char* SOAP_ENVELOPE =
-    "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-    "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\""
-    " s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
-    "<s:Body>%s</s:Body>"
-    "</s:Envelope>";
-
 static const char* AVTR_SERVICE =
     "urn:schemas-upnp-org:service:AVTransport:1";
 
@@ -74,9 +64,12 @@ String SonosClient::soapRequest(const char* action, const String& innerBody)
     url += _port;
     url += CONTROL_PATH;
 
-    // Build body
-    char envelope[2048];
-    snprintf(envelope, sizeof(envelope), SOAP_ENVELOPE, innerBody.c_str());
+    // Build body — String-based to avoid any fixed-size buffer assumption
+    String envelope = String("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
+        + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\""
+        + " s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+        + "<s:Body>" + innerBody + "</s:Body>"
+        + "</s:Envelope>";
 
     WiFiClient wifi;
     wifi.setTimeout(6000);
@@ -90,6 +83,11 @@ String SonosClient::soapRequest(const char* action, const String& innerBody)
     String body = "";
     if (code > 0) {
         body = http.getString();
+        if (body.length() > 8192) {
+            Serial.printf("[Sonos] %s response too large (%u bytes), discarding\n",
+                          action, body.length());
+            body = "";
+        }
     } else {
         Serial.printf("[Sonos] %s failed: %d\n", action, code);
     }
@@ -178,6 +176,7 @@ NowPlaying SonosClient::getNowPlaying()
     // Extract and HTML-unescape the DIDL-Lite metadata blob
     String meta = between(resp, "<TrackMetaData>", "</TrackMetaData>");
     if (meta.length() == 0) return np;
+    if (meta.length() > 2048) meta = meta.substring(0, 2048);
     meta = htmlUnescape(meta);
 
     // Try standard track fields first
