@@ -159,13 +159,13 @@ void SonosUI::drawScreen(const NowPlaying& np)
 
     // Artist (1 line)
     M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-    drawWrapped(np.artist, TEXT_X, y, TEXT_W, 1, &fonts::DejaVu12);
+    drawWrapped(np.artist, TEXT_X, y, TEXT_W, 1, &fonts::DejaVu18);
 
     y += 3;
 
     // Album (dimmer, 2 lines)
     M5.Display.setTextColor(ALBUM_COLOR, BG_COLOR);
-    drawWrapped(np.album, TEXT_X, y, TEXT_W, 2, &fonts::DejaVu12);
+    drawWrapped(np.album, TEXT_X, y, TEXT_W, 2, &fonts::DejaVu18);
 
     // Repaint status bar over the freshly cleared screen
     _lastClockMin = -1;

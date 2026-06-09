@@ -49,7 +49,7 @@ SonosUI     ui;
 static bool connectWiFi()
 {
     Serial.println("[WiFi] Connecting…");
-    ui.showStatus("WiFi…");
+    ui.showStatus("WiFi...");
 
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
