@@ -1,20 +1,30 @@
-# M5Stick Sonos Remote
+<div align="center">
 
-A tiny Sonos remote that sits on your desk or sticks to a wall. Shows the current track, artist, album, and a live progress bar. Front button plays/pauses; side button skips.
+# 🎵 M5Stick Sonos Remote
 
-Talks directly to the Sonos speaker over the local network using the UPnP/SOAP API (port 1400) — no cloud, no Sonos account, no intermediary.
+**A tiny Sonos remote for your desk or wall.** Track, artist, album and a live progress bar on an M5StickC S3. No cloud, no server.
+
+![PlatformIO](https://img.shields.io/badge/PlatformIO-Arduino-f5822a?logo=platformio&logoColor=white)
+![M5Unified](https://img.shields.io/badge/M5Unified-M5StickC%20S3-444)
+![ESP32-S3](https://img.shields.io/badge/ESP32--S3-240×135-444)
+![UPnP](https://img.shields.io/badge/Sonos-UPnP%20%2F%20SOAP-2b7bb9)
+![License](https://img.shields.io/badge/license-MIT-2ea44f)
+
+</div>
+
+Front button plays/pauses; side button skips. It talks directly to the Sonos speaker over the local network using the UPnP/SOAP API (port 1400): no cloud, no Sonos account, no intermediary.
 
 ---
 
 ## Features
 
-- **Now playing** — track title, artist, and album with proper UTF-8 rendering (handles `å ä ö é ʼ …`)
-- **Progress bar** — live track position, updated every 3 seconds; hides automatically for radio streams
-- **Transport state** — ▶ / ⏸ / ■ glyph in the status bar, colored green / amber / grey
-- **Clock & battery** — status strip always shows time and battery level
-- **Two-stage sleep** — screen off after 30 s idle (light sleep, WiFi stays associated, front or side button wakes), full power-off after 90 s on battery (side power button wakes with a cold boot). On USB the device never powers off.
-- **Low power** — 80 MHz CPU, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power, 5 V boost rail and IMU/mic/speaker off
-- **Battery drain log** — a circular log in NVS that survives power-off, printed over serial (see below)
+- 🎶 **Now playing** — track title, artist, and album with proper UTF-8 rendering (handles `å ä ö é ʼ …`)
+- 📊 **Progress bar** — live track position, updated every 3 seconds; hides automatically for radio streams
+- ⏯️ **Transport state** — ▶ / ⏸ / ■ glyph in the status bar, colored green / amber / grey
+- 🔋 **Clock & battery** — status strip always shows time and battery level
+- 😴 **Two-stage sleep** — screen off after 30 s idle (light sleep, WiFi stays associated, front or side button wakes), full power-off after 90 s on battery (side power button wakes with a cold boot). On USB the device never powers off.
+- 🍃 **Low power** — 80 MHz CPU, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power, 5 V boost rail and IMU/mic/speaker off
+- 📈 **Battery drain log** — a circular log in NVS that survives power-off, printed over serial (see below)
 
 ---
 
@@ -92,6 +102,22 @@ If `platformio.ini` changes (board ID, new library), run `pio run` once first to
 ## How it works
 
 The firmware is three thin layers over M5Unified + Arduino WiFi, plus a small battery logger:
+
+```mermaid
+flowchart LR
+    subgraph M5StickC S3
+        MAIN["main.cpp<br/>buttons, WiFi watchdog,<br/>sleep state machine"]
+        SONOS["sonos<br/>SOAP client, DIDL-Lite parser"]
+        UI["ui<br/>240×135 diff-based redraws"]
+        LOG["batlog<br/>drain log in NVS"]
+    end
+    MAIN -- "play, pause, next" --> SONOS
+    MAIN -- "poll every 3 s" --> SONOS
+    SONOS -- "now playing, progress" --> MAIN
+    MAIN -- "render" --> UI
+    MAIN -- "sleep, wake, boot" --> LOG
+    SONOS <-- "HTTP POST :1400" --> SPK["Sonos speaker"]
+```
 
 | Layer | Files | Responsibility |
 |-------|-------|----------------|
