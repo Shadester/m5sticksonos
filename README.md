@@ -2,10 +2,10 @@
 
 # 🎵 M5Stick Sonos Remote
 
-**A tiny Sonos remote for your desk or wall.** Track, artist, album and a live progress bar on an M5StickC S3. No cloud, no server.
+**A tiny Sonos remote for your desk or wall.** Track, artist, album and a live progress bar on an [M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit). No cloud, no server.
 
 ![PlatformIO](https://img.shields.io/badge/PlatformIO-Arduino-f5822a?logo=platformio&logoColor=white)
-![M5Unified](https://img.shields.io/badge/M5Unified-M5StickC%20S3-444)
+![M5Unified](https://img.shields.io/badge/M5Unified-M5StickS3-444)
 ![ESP32-S3](https://img.shields.io/badge/ESP32--S3-240×135-444)
 ![UPnP](https://img.shields.io/badge/Sonos-UPnP%20%2F%20SOAP-2b7bb9)
 ![License](https://img.shields.io/badge/license-MIT-2ea44f)
@@ -30,7 +30,7 @@ Front button plays/pauses; side button skips. It talks directly to the Sonos spe
 
 ## Hardware
 
-Any **M5StickC S3** (or compatible M5Stick with an ESP32-S3). The PlatformIO environment targets `esp32-s3-devkitc-1` with M5 S3 build flags. On first boot, check serial output for the M5Unified auto-detected model and update `platformio.ini` if needed.
+Any **[M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit)** (or compatible M5Stick with an ESP32-S3). The PlatformIO environment targets `esp32-s3-devkitc-1` with M5 S3 build flags. On first boot, check serial output for the M5Unified auto-detected model and update `platformio.ini` if needed.
 
 | Button | Action |
 |--------|--------|
@@ -105,7 +105,7 @@ The firmware is three thin layers over M5Unified + Arduino WiFi, plus a small ba
 
 ```mermaid
 flowchart LR
-    subgraph M5StickC S3
+    subgraph M5StickS3
         MAIN["main.cpp<br/>buttons, WiFi watchdog,<br/>sleep state machine"]
         SONOS["sonos<br/>SOAP client, DIDL-Lite parser"]
         UI["ui<br/>240×135 diff-based redraws"]
