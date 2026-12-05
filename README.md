@@ -12,8 +12,9 @@ Talks directly to the Sonos speaker over the local network using the UPnP/SOAP A
 - **Progress bar** — live track position, updated every 3 seconds; hides automatically for radio streams
 - **Transport state** — ▶ / ⏸ / ■ glyph in the status bar, colored green / amber / grey
 - **Clock & battery** — status strip always shows time and battery level
-- **Two-stage sleep** — screen off after 15 s idle, deep sleep after 30 s; front button wakes
-- **Low power** — 80 MHz CPU, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power
+- **Two-stage sleep** — screen off after 30 s idle (light sleep, WiFi stays associated, front or side button wakes), full power-off after 90 s on battery (side power button wakes with a cold boot). On USB the device never powers off.
+- **Low power** — 80 MHz CPU, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power, 5 V boost rail and IMU/mic/speaker off
+- **Battery drain log** — a circular log in NVS that survives power-off, printed over serial (see below)
 
 ---
 
@@ -25,6 +26,8 @@ Any **M5StickC S3** (or compatible M5Stick with an ESP32-S3). The PlatformIO env
 |--------|--------|
 | Front (M5 logo) | Play / Pause |
 | Side / top edge | Next track |
+| Side power button | Wake from power-off (cold boot) |
+| Side button (next) held at boot | Clear the battery log |
 
 ---
 
@@ -88,15 +91,24 @@ If `platformio.ini` changes (board ID, new library), run `pio run` once first to
 
 ## How it works
 
-The firmware is three thin layers over M5Unified + Arduino WiFi:
+The firmware is three thin layers over M5Unified + Arduino WiFi, plus a small battery logger:
 
 | Layer | Files | Responsibility |
 |-------|-------|----------------|
 | Sonos client | `src/sonos.h / .cpp` | HTTP POST SOAP requests to port 1400; parses DIDL-Lite metadata and progress |
 | UI renderer | `src/ui.h / .cpp` | Drives the 240 × 135 display; diff-based redraws to avoid flicker |
 | Glue | `src/main.cpp` | Button handling, WiFi watchdog, sleep state machine |
+| Battery log | `src/batlog.h / .cpp` | NVS-backed drain log across power-off |
 
 The Sonos API returns track metadata as a double-encoded DIDL-Lite XML blob inside a SOAP envelope. The client HTML-unescapes it at two levels (blob, then fields), decodes numeric character references (`&#233;` → é, `&#x2019;` → '), and falls back to `<r:streamContent>` for radio streams. No XML library — just string helpers — to keep the flash footprint small.
+
+---
+
+## Battery drain log
+
+`batlog` keeps the last 48 samples (epoch, mV, mA, %, event, charging) in NVS, so they survive the full power-off. It records `BOOT`, `DISPLAY_SLEEP`, `POWER_OFF` and `WAKE`. The log is printed over serial on every boot, and again when you send any key in the serial monitor (`c` also clears it). While on USB it is re-printed every 15 s.
+
+Read only the rows without `CHG`: on USB the stick runs from the 5 V rail, so drain numbers there mean nothing.
 
 ---
 

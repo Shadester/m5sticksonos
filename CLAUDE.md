@@ -17,7 +17,7 @@ If `platformio.ini` changes (board ID, new lib), run `pio run` first to fetch de
 
 ## Architecture
 
-Single-purpose ESP32-S3 firmware: M5Stick as a Sonos remote. Three layers, four source files.
+Single-purpose ESP32-S3 firmware: M5Stick as a Sonos remote. Three layers, five source files.
 
 ### Sonos SOAP client — `src/sonos.h` / `src/sonos.cpp`
 
@@ -59,19 +59,27 @@ Key methods:
 
 ### Glue — `src/main.cpp`
 
-`setup()`: `M5.begin()` (IMU/mic/spk disabled), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects.
+`setup()`: `M5.begin()` (IMU/mic/spk disabled), `M5.Power.setExtOutput(false)` (5 V boost rail off — no Grove/5 V peripheral), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects.
 
 `loop()`:
 1. `M5.update()` — required by M5Unified every loop for button debounce.
-2. If display is asleep: `esp_light_sleep_start()` until button press or deep-sleep deadline; wakes → `wakeDisplay()`.
-3. Stage 2 (30 s total idle): `esp_deep_sleep_start()` — wakes via `ext0` on Button A GPIO.
-4. Stage 1 (15 s idle): `enterDisplaySleep()` — display off, WiFi stays associated.
+2. If display is asleep: `esp_light_sleep_start()` until button press or power-off deadline; wakes → `wakeDisplay()`.
+3. Stage 2 (90 s / 1.5 min total idle): `M5.Power.powerOff()` — PM1 PMIC cuts all rails (microamp standby). Wake via **side power button** → cold boot.
+4. Stage 1 (30 s idle): `enterDisplaySleep()` — display off, WiFi stays associated. Front Button A/B still wake the device here.
 5. Button A → `sonos.toggle()` + immediate display refresh.
 6. Button B → `sonos.next()` + 300 ms delay + display refresh.
 7. Every 3 s → `sonos.getNowPlaying()` + `ui.render()`.
 8. WiFi watchdog — retries every 10 s if connection drops.
 
-Power optimisations: 80 MHz CPU, `WIFI_PS_MAX_MODEM` (radio wakes only at DTIM beacons), 11 dBm TX, brightness 40, IMU/mic/spk off, two-stage sleep.
+Power optimisations: 80 MHz CPU, `WIFI_PS_MAX_MODEM` (radio wakes only at DTIM beacons), 11 dBm TX, brightness 40, IMU/mic/spk off, 5 V boost rail disabled, three-stage sleep (display off → light sleep → PM1 power-off).
+
+### Battery drain logger — `src/batlog.h` / `src/batlog.cpp`
+
+NVS-persisted circular buffer (48 entries, 580 B) that survives full PM1 power-off.
+Records `(epoch, mV, mA, %, event, charging)` at: `BOOT`, `DISPLAY_SLEEP`, `POWER_OFF`,
+`WAKE`. Printed to serial on every boot and on demand (any key over serial; `c` also
+clears). Hold BtnB at boot to clear history. Analyze only non-`CHG` rows — while USB is
+connected the device runs off USB 5 V and drain numbers are meaningless.
 
 ### Config — `src/config.h` (gitignored)
 

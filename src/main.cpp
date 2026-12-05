@@ -5,6 +5,7 @@
 #include "config.h"
 #include "sonos.h"
 #include "ui.h"
+#include "batlog.h"
 
 // ---------------------------------------------------------------------------
 // Timing
@@ -21,20 +22,30 @@ static unsigned long lastWifiRetry = 0;
 // ---------------------------------------------------------------------------
 // Power / sleep
 // ---------------------------------------------------------------------------
-// Stage 1 (15 s): screen off + CPU light sleep, WiFi associated.
-//   Button press wakes instantly; no reconnect needed.
-// Stage 2 (30 s): deep sleep, everything off.
-//   Button A reboots the device (~3–5 s WiFi reconnect on first press).
-static const unsigned long DISPLAY_SLEEP_MS = 15UL * 1000;  // 15 s
-static const unsigned long DEEP_SLEEP_MS    = 30UL * 1000;  // 30 s
+// Stage 1 (30 s): screen off + CPU light sleep, WiFi associated.
+//   Button A/B wakes instantly; no reconnect needed.
+// Stage 2 (90 s / 1.5 min): PM1 hardware power-off (all rails cut, microamp standby).
+//   Wake via the side power button → cold boot.
+static const unsigned long DISPLAY_SLEEP_MS = 30UL * 1000;  // 30 s
+static const unsigned long POWER_OFF_MS      = 90UL * 1000;  // 90 s
+static const unsigned long CHARGER_DUMP_MS   = 15UL * 1000;  // re-dump log every 15 s while on USB
 
 static const uint8_t    NORMAL_BRIGHTNESS = 40;  // dimmer = less current
 static const gpio_num_t BTN_A_GPIO        = GPIO_NUM_11; // active-low
 static const gpio_num_t BTN_B_GPIO        = GPIO_NUM_12; // active-low
-static const gpio_num_t HOLD_GPIO         = GPIO_NUM_4;  // board HOLD pin
 
-static unsigned long lastActivityAt = 0;
-static bool          displayAsleep  = false;
+static unsigned long lastActivityAt  = 0;
+static bool          displayAsleep   = false;
+static unsigned long lastChargerDumpAt = 0;
+
+// True whenever USB/5V is present — including "charge complete" state.
+// isCharging() reads PM1 GPIO G0 (low=charging, high=not), so it returns is_discharging
+// once the cell is full even while USB is connected.  We therefore read the VBUS voltage
+// directly via PM1 registers 0x24/0x25 (VIN_L/VIN_H): ~5000 mV on USB, 0 when unplugged.
+static bool onExternalPower()
+{
+    return M5.Power.getVBUSVoltage() > 2000;
+}
 
 // ---------------------------------------------------------------------------
 // Global objects
@@ -87,6 +98,7 @@ static void markActivity()
 
 static void enterDisplaySleep()
 {
+    BatLog::record(BatLog::DISPLAY_SLEEP);
     Serial.println("[Sleep] Display sleep");
     M5.Display.sleep();
     M5.Display.setBrightness(0);
@@ -95,6 +107,7 @@ static void enterDisplaySleep()
 
 static void wakeDisplay()
 {
+    BatLog::record(BatLog::WAKE);
     Serial.println("[Sleep] Wake display");
     M5.Display.setBrightness(NORMAL_BRIGHTNESS);
     M5.Display.wakeup();
@@ -109,21 +122,12 @@ static void wakeDisplay()
     lastPollAt = millis();
 }
 
-static void enterDeepSleep()
+static void enterPowerOff()
 {
-    Serial.println("[Sleep] Deep sleep — press front button to wake");
-    M5.Display.sleep();
-    M5.Display.setBrightness(0);
-
-    pinMode(HOLD_GPIO, OUTPUT);
-    digitalWrite(HOLD_GPIO, HIGH);
-    gpio_hold_en(HOLD_GPIO);
-    gpio_deep_sleep_hold_en();
-
-    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-    esp_sleep_enable_ext0_wakeup(BTN_A_GPIO, 0); // active-low → wake on level 0
-
-    esp_deep_sleep_start();
+    BatLog::record(BatLog::POWER_OFF);
+    Serial.println("[Sleep] PM1 power off — press side button to wake");
+    Serial.flush();
+    M5.Power.powerOff(); // PM1 cuts all rails; wake = side power button → cold boot
 }
 
 // ---------------------------------------------------------------------------
@@ -136,9 +140,18 @@ void setup()
     cfg.internal_mic = false;   // unused
     cfg.internal_spk = false;   // unused — avoids powering the amp rail
     M5.begin(cfg);
+    M5.Power.setExtOutput(false); // no Grove/5V peripheral: disable 5V boost rail
 
     Serial.begin(115200);
     Serial.println("[Boot] M5 Sonos Remote starting");
+
+    BatLog::begin();
+    M5.update(); // sample buttons right at boot
+    if (M5.BtnB.isPressed()) {
+        BatLog::clear();
+        Serial.println("[BatLog] Cleared (BtnB held at boot)");
+    }
+    BatLog::dump();
 
     ui.begin();
 
@@ -153,11 +166,17 @@ void setup()
         tzset();
 
         ui.showStatus("Connecting...");
-        NowPlaying np = sonos.getNowPlaying();
+        NowPlaying np = sonos.getNowPlaying(); // ~500 ms — NTP usually resolves by now
         ui.render(np);
+
+        // Top up NTP wait if not done yet (usually costs 0 extra ms)
+        unsigned long ntpWait = millis();
+        while (time(nullptr) < 1000000000UL && millis() - ntpWait < 2000) delay(50);
     } else {
         ui.showStatus("No WiFi");
     }
+
+    BatLog::record(BatLog::BOOT); // epoch is valid when NTP succeeded; 0 otherwise
 
     lastPollAt   = millis();
     lastStatusAt = millis();
@@ -171,15 +190,33 @@ void loop()
 {
     M5.update();
 
+    // On-demand battery log: any byte over serial re-prints; 'c' also clears.
+    if (Serial.available()) {
+        char c = (char)Serial.read();
+        if (c == 'c' || c == 'C') {
+            BatLog::clear();
+            Serial.println("[BatLog] Cleared.");
+        }
+        BatLog::dump();
+        lastChargerDumpAt = millis(); // reset timer so we don't double-print
+    }
+
+    // While on USB: re-print the log every CHARGER_DUMP_MS so a monitor
+    // catches it shortly after connecting (no keystroke needed, no timing race).
+    if (onExternalPower() && millis() - lastChargerDumpAt >= CHARGER_DUMP_MS) {
+        BatLog::dump();
+        lastChargerDumpAt = millis();
+    }
+
     unsigned long idle = millis() - lastActivityAt;
 
-    // --- Stage 2: deep sleep after DEEP_SLEEP_MS total inactivity ---
-    if (idle >= DEEP_SLEEP_MS) {
-        enterDeepSleep();
+    // --- Stage 2: PM1 power-off (skipped while on external power) ---
+    if (!onExternalPower() && idle >= POWER_OFF_MS) {
+        enterPowerOff();
         return;
     }
 
-    // --- Stage 1: light sleep with WiFi associated ---
+    // --- Stage 1: display off ---
     if (displayAsleep) {
         // Button check runs first — always works regardless of sleep state.
         if (M5.BtnA.wasPressed() || M5.BtnB.wasPressed()) {
@@ -188,15 +225,22 @@ void loop()
             return;
         }
 
+        if (onExternalPower()) {
+            // On USB: CPU stays awake so the serial port stays live.
+            // The periodic dump at the top of loop() handles log output.
+            delay(50);
+            return;
+        }
+
+        // On battery: light-sleep until the power-off deadline or a button press.
         gpio_set_pull_mode(BTN_A_GPIO, GPIO_PULLUP_ONLY);
         gpio_set_pull_mode(BTN_B_GPIO, GPIO_PULLUP_ONLY);
         gpio_wakeup_enable(BTN_A_GPIO, GPIO_INTR_LOW_LEVEL);
         gpio_wakeup_enable(BTN_B_GPIO, GPIO_INTR_LOW_LEVEL);
         esp_sleep_enable_gpio_wakeup();
-        // Sleep until the deep-sleep deadline (or a button press wakes us early).
         idle = millis() - lastActivityAt;
-        uint64_t remainUs = (DEEP_SLEEP_MS > idle)
-                            ? (uint64_t)(DEEP_SLEEP_MS - idle) * 1000ULL
+        uint64_t remainUs = (POWER_OFF_MS > idle)
+                            ? (uint64_t)(POWER_OFF_MS - idle) * 1000ULL
                             : 1000ULL;
         if (remainUs < 500000ULL) remainUs = 500000ULL; // 500 ms floor
         esp_sleep_enable_timer_wakeup(remainUs);
@@ -204,7 +248,7 @@ void loop()
 
         M5.update();
         idle = millis() - lastActivityAt;
-        if (idle >= DEEP_SLEEP_MS) { enterDeepSleep(); return; }
+        if (!onExternalPower() && idle >= POWER_OFF_MS) { enterPowerOff(); return; }
 
         if (M5.BtnA.isPressed() || M5.BtnA.wasPressed() ||
             M5.BtnB.isPressed() || M5.BtnB.wasPressed()) {
