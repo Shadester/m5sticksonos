@@ -10,6 +10,12 @@
 ![UPnP](https://img.shields.io/badge/Sonos-UPnP%20%2F%20SOAP-2b7bb9)
 ![License](https://img.shields.io/badge/license-MIT-2ea44f)
 
+<br>
+
+<a href="https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit"><img src="https://shop.m5stack.com/cdn/shop/files/1_f50b328d-f753-4bef-92ec-6f0e8a69e5c0_1200x1200.webp?v=1769049123" width="280" alt="M5StickS3"></a>
+
+<sub>The M5StickS3 (product image from <a href="https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-dev-kit">M5Stack</a>)</sub>
+
 </div>
 
 Front button plays/pauses; side button skips. It talks directly to the Sonos speaker over the local network using the UPnP/SOAP API (port 1400): no cloud, no Sonos account, no intermediary.
