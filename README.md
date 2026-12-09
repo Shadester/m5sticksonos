@@ -28,7 +28,7 @@ Front button plays/pauses; side button skips. It talks directly to the Sonos spe
 - 📊 **Progress bar** — live track position, updated every 3 seconds; hides automatically for radio streams
 - ⏯️ **Transport state** — ▶ / ⏸ / ■ glyph in the status bar, colored green / amber / grey
 - 🔋 **Clock & battery** — status strip always shows time and battery level
-- 😴 **Two-stage sleep** — screen off after 30 s idle (light sleep, WiFi stays associated, front or side button wakes), full power-off after 90 s on battery (side power button wakes with a cold boot). On USB the device never powers off.
+- 😴 **Staged sleep** — screen off after 30 s idle (light sleep, WiFi stays associated), deep sleep after 90 s on battery (front buttons wake it and it reconnects), full power-off after 8 h (side power button wakes with a cold boot). On USB the device never sleeps deeper than screen off.
 - 🍃 **Low power** — 80 MHz CPU, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power, 5 V boost rail and IMU/mic/speaker off
 - 📈 **Battery drain log** — a circular log in NVS that survives power-off, printed over serial (see below)
 
@@ -42,7 +42,7 @@ Any **[M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-d
 |--------|--------|
 | Front (M5 logo) | Play / Pause |
 | Side / top edge | Next track |
-| Side power button | Wake from power-off (cold boot) |
+| Side power button | Wake from the 8 h power-off (cold boot) |
 | Side button (next) held at boot | Clear the battery log |
 
 ---
@@ -64,6 +64,8 @@ Copy `src/config.example.h` to `src/config.h` (it is gitignored) and fill in you
 #define SONOS_IP      "192.168.1.x"   // IP of the group coordinator speaker
 #define SONOS_PORT    1400
 ```
+
+**Faster boot:** to skip DHCP, set the optional static IP lines in `config.h` (see `config.example.h`).
 
 **Finding your speaker's IP:** Sonos app → Settings → System → [room] → About. It is worth setting a DHCP reservation so the IP never changes.
 
@@ -138,7 +140,7 @@ The Sonos API returns track metadata as a double-encoded DIDL-Lite XML blob insi
 
 ## Battery drain log
 
-`batlog` keeps the last 48 samples (epoch, mV, mA, %, event, charging) in NVS, so they survive the full power-off. It records `BOOT`, `DISPLAY_SLEEP`, `POWER_OFF` and `WAKE`. The log is printed over serial on every boot, and again when you send any key in the serial monitor (`c` also clears it). While on USB it is re-printed every 15 s.
+`batlog` keeps the last 48 samples (epoch, mV, mA, %, event, charging) in NVS, so they survive the full power-off. It records `BOOT`, `DISPLAY_SLEEP`, `DEEP_SLEEP`, `POWER_OFF` and `WAKE`. The log is printed over serial on every boot, and again when you send any key in the serial monitor (`c` also clears it). While on USB it is re-printed every 15 s.
 
 Read only the rows without `CHG`: on USB the stick runs from the 5 V rail, so drain numbers there mean nothing.
 

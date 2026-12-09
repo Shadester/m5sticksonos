@@ -23,6 +23,7 @@ enum Event : uint8_t {
     DISPLAY_SLEEP = 1,
     POWER_OFF     = 2,
     WAKE          = 3,
+    DEEP_SLEEP    = 4,
 };
 
 void begin();            // load NVS buffer into RAM

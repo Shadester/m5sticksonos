@@ -83,7 +83,7 @@ void record(Event ev)
 void dump()
 {
     static const char* EV_NAMES[] = {
-        "BOOT     ", "DISP_SLP ", "PWR_OFF  ", "WAKE     "
+        "BOOT     ", "DISP_SLP ", "PWR_OFF  ", "WAKE     ", "DEEP_SLP "
     };
 
     Serial.println("[BatLog] --- battery history (oldest first) ---");
@@ -105,7 +105,7 @@ void dump()
 
     for (uint16_t i = 0; i < s.count; i++) {
         const Entry& e = s.e[(oldest + i) % CAP];
-        const char* evname = (e.ev < 4) ? EV_NAMES[e.ev] : "?        ";
+        const char* evname = (e.ev < sizeof(EV_NAMES) / sizeof(EV_NAMES[0])) ? EV_NAMES[e.ev] : "?        ";
 
         char tbuf[20] = "------ --:--:--";
         if (e.epoch > 1000000000UL) {

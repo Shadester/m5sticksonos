@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <esp_sleep.h>
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "config.h"
 #include "sonos.h"
 #include "ui.h"
@@ -24,10 +25,12 @@ static unsigned long lastWifiRetry = 0;
 // ---------------------------------------------------------------------------
 // Stage 1 (30 s): screen off + CPU light sleep, WiFi associated.
 //   Button A/B wakes instantly; no reconnect needed.
-// Stage 2 (90 s / 1.5 min): PM1 hardware power-off (all rails cut, microamp standby).
+// Stage 2 (90 s): ESP32 deep sleep. Button A/B wakes → reboot + WiFi reconnect.
+// Stage 3 (8 h in deep sleep): PM1 hardware power-off (all rails cut, microamp standby).
 //   Wake via the side power button → cold boot.
 static const unsigned long DISPLAY_SLEEP_MS = 30UL * 1000;  // 30 s
-static const unsigned long POWER_OFF_MS      = 90UL * 1000;  // 90 s
+static const unsigned long DEEP_SLEEP_MS    = 90UL * 1000;  // 90 s
+static const uint64_t      STANDBY_MAX_US   = 8ULL * 60 * 60 * 1000000; // 8 h
 static const unsigned long CHARGER_DUMP_MS   = 15UL * 1000;  // re-dump log every 15 s while on USB
 
 static const uint8_t    NORMAL_BRIGHTNESS = 40;  // dimmer = less current
@@ -62,7 +65,16 @@ static bool connectWiFi()
     Serial.println("[WiFi] Connecting…");
     ui.showStatus("WiFi...");
 
+    WiFi.persistent(false); // don't rewrite credentials to flash every boot
     WiFi.mode(WIFI_STA);
+#ifdef WIFI_STATIC_IP
+    IPAddress ip, gateway, subnet, dns;
+    ip.fromString(WIFI_STATIC_IP);
+    gateway.fromString(WIFI_GATEWAY);
+    subnet.fromString(WIFI_SUBNET);
+    dns.fromString(WIFI_DNS);
+    WiFi.config(ip, gateway, subnet, dns); // skips DHCP
+#endif
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
     unsigned long start = millis();
@@ -71,9 +83,10 @@ static bool connectWiFi()
             Serial.println("[WiFi] Timed out");
             return false;
         }
-        delay(200);
+        delay(20);
     }
-    Serial.printf("[WiFi] Connected, IP: %s\n", WiFi.localIP().toString().c_str());
+    Serial.printf("[WiFi] Connected in %lu ms, IP: %s\n", millis() - start,
+                  WiFi.localIP().toString().c_str());
     WiFi.setSleep(WIFI_PS_MAX_MODEM);       // radio wakes only at DTIM beacons
     WiFi.setTxPower(WIFI_POWER_11dBm);      // ~11 dBm; speaker/router is nearby
     return true;
@@ -130,11 +143,42 @@ static void enterPowerOff()
     M5.Power.powerOff(); // PM1 cuts all rails; wake = side power button → cold boot
 }
 
+static void enterDeepSleep()
+{
+    BatLog::record(BatLog::DEEP_SLEEP);
+    Serial.println("[Sleep] Deep sleep — press A or B to wake");
+    Serial.flush();
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+
+    // A held button would wake it again immediately.
+    do { delay(20); M5.update(); } while (M5.BtnA.isPressed() || M5.BtnB.isPressed());
+
+    // LCD rail off (M5PM1 0x6E, output register 0x11, GPIO2). Stays powered in deep
+    // sleep otherwise; M5GFX switches it back on at the next boot.
+    M5.In_I2C.bitOff(0x6E, 0x11, 1 << 2, 100000);
+
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); // drop light-sleep sources
+    for (gpio_num_t pin : {BTN_A_GPIO, BTN_B_GPIO}) {
+        rtc_gpio_pullup_en(pin);
+        rtc_gpio_pulldown_dis(pin);
+    }
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON); // keeps pull-ups
+    esp_sleep_enable_ext1_wakeup((1ULL << BTN_A_GPIO) | (1ULL << BTN_B_GPIO),
+                                 ESP_EXT1_WAKEUP_ANY_LOW);
+    esp_sleep_enable_timer_wakeup(STANDBY_MAX_US);
+    esp_deep_sleep_start(); // never returns; wake = reboot into setup()
+}
+
 // ---------------------------------------------------------------------------
 // Setup
 // ---------------------------------------------------------------------------
 void setup()
 {
+    const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+    rtc_gpio_deinit(BTN_A_GPIO); // hand the pins back from the RTC after deep sleep
+    rtc_gpio_deinit(BTN_B_GPIO);
+
     auto cfg = M5.config();
     cfg.internal_imu = false;   // unused — stops continuous IMU sampling current
     cfg.internal_mic = false;   // unused
@@ -146,8 +190,12 @@ void setup()
     Serial.println("[Boot] M5 Sonos Remote starting");
 
     BatLog::begin();
+    // The 8 h standby timer expired: nobody is using it, cut all rails.
+    if (wakeCause == ESP_SLEEP_WAKEUP_TIMER && !onExternalPower()) enterPowerOff();
+
     M5.update(); // sample buttons right at boot
-    if (M5.BtnB.isPressed()) {
+    // Not after a deep-sleep wake: there BtnB is the wake press.
+    if (wakeCause != ESP_SLEEP_WAKEUP_EXT1 && M5.BtnB.isPressed()) {
         BatLog::clear();
         Serial.println("[BatLog] Cleared (BtnB held at boot)");
     }
@@ -210,10 +258,9 @@ void loop()
 
     unsigned long idle = millis() - lastActivityAt;
 
-    // --- Stage 2: PM1 power-off (skipped while on external power) ---
-    if (!onExternalPower() && idle >= POWER_OFF_MS) {
-        enterPowerOff();
-        return;
+    // --- Stage 2: deep sleep (skipped while on external power) ---
+    if (!onExternalPower() && idle >= DEEP_SLEEP_MS) {
+        enterDeepSleep();
     }
 
     // --- Stage 1: display off ---
@@ -232,15 +279,15 @@ void loop()
             return;
         }
 
-        // On battery: light-sleep until the power-off deadline or a button press.
+        // On battery: light-sleep until the deep-sleep deadline or a button press.
         gpio_set_pull_mode(BTN_A_GPIO, GPIO_PULLUP_ONLY);
         gpio_set_pull_mode(BTN_B_GPIO, GPIO_PULLUP_ONLY);
         gpio_wakeup_enable(BTN_A_GPIO, GPIO_INTR_LOW_LEVEL);
         gpio_wakeup_enable(BTN_B_GPIO, GPIO_INTR_LOW_LEVEL);
         esp_sleep_enable_gpio_wakeup();
         idle = millis() - lastActivityAt;
-        uint64_t remainUs = (POWER_OFF_MS > idle)
-                            ? (uint64_t)(POWER_OFF_MS - idle) * 1000ULL
+        uint64_t remainUs = (DEEP_SLEEP_MS > idle)
+                            ? (uint64_t)(DEEP_SLEEP_MS - idle) * 1000ULL
                             : 1000ULL;
         if (remainUs < 500000ULL) remainUs = 500000ULL; // 500 ms floor
         esp_sleep_enable_timer_wakeup(remainUs);
@@ -248,7 +295,7 @@ void loop()
 
         M5.update();
         idle = millis() - lastActivityAt;
-        if (!onExternalPower() && idle >= POWER_OFF_MS) { enterPowerOff(); return; }
+        if (!onExternalPower() && idle >= DEEP_SLEEP_MS) enterDeepSleep();
 
         if (M5.BtnA.isPressed() || M5.BtnA.wasPressed() ||
             M5.BtnB.isPressed() || M5.BtnB.wasPressed()) {

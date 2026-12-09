@@ -59,31 +59,31 @@ Key methods:
 
 ### Glue — `src/main.cpp`
 
-`setup()`: `M5.begin()` (IMU/mic/spk disabled), `M5.Power.setExtOutput(false)` (5 V boost rail off — no Grove/5 V peripheral), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects.
+`setup()`: `M5.begin()` (IMU/mic/spk disabled), `M5.Power.setExtOutput(false)` (5 V boost rail off — no Grove/5 V peripheral), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects. Connect time is logged. BSSID/channel caching and early retry were both tried and measured no faster; slow connects are a ~4 s first-auth timeout (disconnect reason 2).
 
 `loop()`:
 1. `M5.update()` — required by M5Unified every loop for button debounce.
-2. If display is asleep: `esp_light_sleep_start()` until button press or power-off deadline; wakes → `wakeDisplay()`.
-3. Stage 2 (90 s / 1.5 min total idle): `M5.Power.powerOff()` — PM1 PMIC cuts all rails (microamp standby). Wake via **side power button** → cold boot.
+2. If display is asleep: `esp_light_sleep_start()` until button press or deep-sleep deadline; wakes → `wakeDisplay()`.
+3. Stage 2 (90 s total idle): `enterDeepSleep()` — LCD rail off (PM1 GPIO2), ext1 wake on Button A/B (GPIO 11/12) → reboot into `setup()`. After 8 h asleep a timer wake calls `M5.Power.powerOff()` — PM1 cuts all rails; wake via **side power button** → cold boot.
 4. Stage 1 (30 s idle): `enterDisplaySleep()` — display off, WiFi stays associated. Front Button A/B still wake the device here.
 5. Button A → `sonos.toggle()` + immediate display refresh.
 6. Button B → `sonos.next()` + 300 ms delay + display refresh.
 7. Every 3 s → `sonos.getNowPlaying()` + `ui.render()`.
 8. WiFi watchdog — retries every 10 s if connection drops.
 
-Power optimisations: 80 MHz CPU, `WIFI_PS_MAX_MODEM` (radio wakes only at DTIM beacons), 11 dBm TX, brightness 40, IMU/mic/spk off, 5 V boost rail disabled, three-stage sleep (display off → light sleep → PM1 power-off).
+Power optimisations: 80 MHz CPU, `WIFI_PS_MAX_MODEM` (radio wakes only at DTIM beacons), 11 dBm TX, brightness 40, IMU/mic/spk off, 5 V boost rail disabled, staged sleep (display off + light sleep → deep sleep → PM1 power-off).
 
 ### Battery drain logger — `src/batlog.h` / `src/batlog.cpp`
 
 NVS-persisted circular buffer (48 entries, 580 B) that survives full PM1 power-off.
-Records `(epoch, mV, mA, %, event, charging)` at: `BOOT`, `DISPLAY_SLEEP`, `POWER_OFF`,
-`WAKE`. Printed to serial on every boot and on demand (any key over serial; `c` also
+Records `(epoch, mV, mA, %, event, charging)` at: `BOOT`, `DISPLAY_SLEEP`, `DEEP_SLEEP`,
+`POWER_OFF`, `WAKE`. Printed to serial on every boot and on demand (any key over serial; `c` also
 clears). Hold BtnB at boot to clear history. Analyze only non-`CHG` rows — while USB is
 connected the device runs off USB 5 V and drain numbers are meaningless.
 
 ### Config — `src/config.h` (gitignored)
 
-Holds `WIFI_SSID`, `WIFI_PASSWORD`, `SONOS_IP`, `SONOS_PORT`. Template is `src/config.example.h`.
+Holds `WIFI_SSID`, `WIFI_PASSWORD`, `SONOS_IP`, `SONOS_PORT`, and optionally a static IP (`WIFI_STATIC_IP`/`GATEWAY`/`SUBNET`/`DNS`). Template is `src/config.example.h`.
 
 ## Key constraints
 
