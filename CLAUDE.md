@@ -49,7 +49,7 @@ Layout (top → bottom):
 - **Progress bar** (5 px, bottom): state-coloured fill over a dim track; hidden for streams (`durationSec <= 0`)
 
 Key methods:
-- `render(np)` — if `np != _last` calls `drawScreen()` (full repaint); otherwise only refreshes status bar and progress bar independently. Diff-based to avoid flicker.
+- `render(np)` — ignores an empty-title `UNKNOWN`/`TRANSITIONING` result (failed query or track change); otherwise if `np != _last` calls `drawScreen()` (full repaint); otherwise only refreshes status bar and progress bar independently. Diff-based to avoid flicker.
 - `drawScreen(np)` — measures title line count first, computes block height, centres vertically, paints all three text fields, then forces status bar + progress repaint.
 - `drawProgressBar(np)` — skips redraw if `fillW == _lastFillW` (pixel-level diff).
 - `drawStatusBar()` — skips redraw unless clock minute or battery % changed (5 % hysteresis). Draws the state glyph via `drawStateIcon()`.
@@ -65,7 +65,7 @@ Key methods:
 1. `M5.update()` — required by M5Unified every loop for button debounce.
 2. If display is asleep: `esp_light_sleep_start()` until button press or deep-sleep deadline; wakes → `wakeDisplay()`.
 3. Stage 2 (90 s total idle): `enterDeepSleep()` — LCD rail off (PM1 GPIO2), ext1 wake on Button A/B (GPIO 11/12) → reboot into `setup()`. After 8 h asleep a timer wake calls `M5.Power.powerOff()` — PM1 cuts all rails; wake via **side power button** → cold boot.
-4. Stage 1 (30 s idle): `enterDisplaySleep()` — display off, WiFi stays associated. Front Button A/B still wake the device here.
+4. Stage 1 (30 s idle): `enterDisplaySleep()` — display off. Front Button A/B still wake the device here. ESP-IDF does not maintain WiFi in light sleep, so a longer nap may need a reconnect; only boot shows the `WiFi...` screen.
 5. Button A → `sonos.toggle()` + immediate display refresh.
 6. Button B → `sonos.next()` + 300 ms delay + display refresh.
 7. Every 3 s → `sonos.getNowPlaying()` + `ui.render()`.

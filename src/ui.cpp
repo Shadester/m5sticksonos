@@ -48,6 +48,10 @@ void SonosUI::begin()
 void SonosUI::render(const NowPlaying& np)
 {
     if (!_initialised) return;
+    // Failed query (UNKNOWN) or track change in progress: keep what is on screen
+    // instead of painting "(no title)".
+    if (np.title.length() == 0 && (np.state == TransportState::UNKNOWN ||
+                                   np.state == TransportState::TRANSITIONING)) return;
     if (np != _last) {
         _last = np;
         drawScreen(np); // also calls drawStatusBar + drawProgressBar inside

@@ -23,8 +23,9 @@ static unsigned long lastWifiRetry = 0;
 // ---------------------------------------------------------------------------
 // Power / sleep
 // ---------------------------------------------------------------------------
-// Stage 1 (30 s): screen off + CPU light sleep, WiFi associated.
-//   Button A/B wakes instantly; no reconnect needed.
+// Stage 1 (30 s): screen off + CPU light sleep. Button A/B wakes instantly.
+//   ESP-IDF does not maintain WiFi in light sleep: short naps usually keep the
+//   association, longer ones need a (silent) reconnect.
 // Stage 2 (90 s): ESP32 deep sleep. Button A/B wakes → reboot + WiFi reconnect.
 // Stage 3 (8 h in deep sleep): PM1 hardware power-off (all rails cut, microamp standby).
 //   Wake via the side power button → cold boot.
@@ -63,8 +64,6 @@ SonosUI     ui;
 static bool connectWiFi()
 {
     Serial.println("[WiFi] Connecting…");
-    ui.showStatus("WiFi...");
-
     WiFi.persistent(false); // don't rewrite credentials to flash every boot
     WiFi.mode(WIFI_STA);
 #ifdef WIFI_STATIC_IP
@@ -203,6 +202,7 @@ void setup()
 
     ui.begin();
 
+    ui.showStatus("WiFi..."); // boot only: later reconnects keep the last track up
     connectWiFi();
 
     // 80 MHz is the documented WiFi minimum; roughly halves CPU current vs 240 MHz.
