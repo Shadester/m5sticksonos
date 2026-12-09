@@ -59,12 +59,12 @@ Key methods:
 
 ### Glue — `src/main.cpp`
 
-`setup()`: `M5.begin()` (IMU/mic/spk disabled), `M5.Power.setExtOutput(false)` (5 V boost rail off — no Grove/5 V peripheral), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects. Connect time is logged. BSSID/channel caching and early retry were both tried and measured no faster; slow connects are a ~4 s first-auth timeout (disconnect reason 2).
+`setup()`: `M5.begin()` (IMU/mic/spk disabled), `M5.Power.setExtOutput(false)` (5 V boost rail off — no Grove/5 V peripheral), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects (setting it before made connects ~1 s slower). Connect time is logged. BSSID/channel caching and early retry were both tried and measured no faster; slow connects are a ~4 s first-auth timeout (disconnect reason 2).
 
 `loop()`:
 1. `M5.update()` — required by M5Unified every loop for button debounce.
 2. If display is asleep: `esp_light_sleep_start()` until button press or deep-sleep deadline; wakes → `wakeDisplay()`.
-3. Stage 2 (90 s total idle): `enterDeepSleep()` — LCD rail off (PM1 GPIO2), ext1 wake on Button A/B (GPIO 11/12) → reboot into `setup()`. After 8 h asleep a timer wake calls `M5.Power.powerOff()` — PM1 cuts all rails; wake via **side power button** → cold boot.
+3. Stage 2 (90 s total idle): `enterDeepSleep()` — LCD rail off (PM1 GPIO2), IMU suspended, backlight pin held low, ext1 wake on Button A/B (GPIO 11/12) → reboot into `setup()`. After 2 h asleep a timer wake calls `M5.Power.powerOff()` — PM1 cuts all rails; wake via **side power button** → cold boot.
 4. Stage 1 (30 s idle): `enterDisplaySleep()` — display off. Front Button A/B still wake the device here. ESP-IDF does not maintain WiFi in light sleep, so a longer nap may need a reconnect; only boot shows the `WiFi...` screen.
 5. Button A → `sonos.toggle()` + immediate display refresh.
 6. Button B → `sonos.next()` + 300 ms delay + display refresh.

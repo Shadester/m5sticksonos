@@ -27,11 +27,11 @@ static unsigned long lastWifiRetry = 0;
 //   ESP-IDF does not maintain WiFi in light sleep: short naps usually keep the
 //   association, longer ones need a (silent) reconnect.
 // Stage 2 (90 s): ESP32 deep sleep. Button A/B wakes → reboot + WiFi reconnect.
-// Stage 3 (8 h in deep sleep): PM1 hardware power-off (all rails cut, microamp standby).
+// Stage 3 (2 h in deep sleep): PM1 hardware power-off (all rails cut, microamp standby).
 //   Wake via the side power button → cold boot.
 static const unsigned long DISPLAY_SLEEP_MS = 30UL * 1000;  // 30 s
 static const unsigned long DEEP_SLEEP_MS    = 90UL * 1000;  // 90 s
-static const uint64_t      STANDBY_MAX_US   = 8ULL * 60 * 60 * 1000000; // 8 h
+static const uint64_t      STANDBY_MAX_US   = 2ULL * 60 * 60 * 1000000; // 2 h
 static const unsigned long CHARGER_DUMP_MS   = 15UL * 1000;  // re-dump log every 15 s while on USB
 
 static const uint8_t    NORMAL_BRIGHTNESS = 40;  // dimmer = less current
@@ -157,6 +157,14 @@ static void enterDeepSleep()
     // sleep otherwise; M5GFX switches it back on at the next boot.
     M5.In_I2C.bitOff(0x6E, 0x11, 1 << 2, 100000);
 
+    // IMU (BMI270, 0x68) is unused and leaks ~1 mA in sleep unless suspended.
+    M5.In_I2C.writeRegister8(0x68, 0x7D, 0x00, 400000); // PWR_CTRL: sensors off
+    M5.In_I2C.writeRegister8(0x68, 0x7C, 0x03, 400000); // PWR_CONF: power save
+
+    // Backlight (GPIO38, LEDC) must not float high while asleep.
+    gpio_hold_en(GPIO_NUM_38);
+    gpio_deep_sleep_hold_en();
+
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); // drop light-sleep sources
     for (gpio_num_t pin : {BTN_A_GPIO, BTN_B_GPIO}) {
         rtc_gpio_pullup_en(pin);
@@ -177,6 +185,8 @@ void setup()
     const esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
     rtc_gpio_deinit(BTN_A_GPIO); // hand the pins back from the RTC after deep sleep
     rtc_gpio_deinit(BTN_B_GPIO);
+    gpio_deep_sleep_hold_dis(); // release the backlight pin held through deep sleep
+    gpio_hold_dis(GPIO_NUM_38);
 
     auto cfg = M5.config();
     cfg.internal_imu = false;   // unused — stops continuous IMU sampling current
@@ -189,7 +199,7 @@ void setup()
     Serial.println("[Boot] M5 Sonos Remote starting");
 
     BatLog::begin();
-    // The 8 h standby timer expired: nobody is using it, cut all rails.
+    // The 2 h standby timer expired: nobody is using it, cut all rails.
     if (wakeCause == ESP_SLEEP_WAKEUP_TIMER && !onExternalPower()) enterPowerOff();
 
     M5.update(); // sample buttons right at boot
@@ -206,6 +216,7 @@ void setup()
     connectWiFi();
 
     // 80 MHz is the documented WiFi minimum; roughly halves CPU current vs 240 MHz.
+    // After connect: at 80 MHz the connect itself measured ~1 s slower (radio on longer).
     setCpuFrequencyMhz(80);
 
     if (WiFi.status() == WL_CONNECTED) {
