@@ -22,7 +22,7 @@ struct Entry {
     int8_t   pct;      // battery level 0–100 %
     uint8_t  ev;       // BatLog::Event
     uint8_t  charging; // 0=discharging 1=charging 2=unknown
-    uint8_t  _pad;
+    uint8_t  extra;    // event-specific (BAD_RESET: esp_reset_reason_t)
 } __attribute__((packed));
 
 // Total: 4(magic) + 4(head+count) + 48*10 = 488 bytes.
@@ -63,7 +63,7 @@ void begin()
     }
 }
 
-void record(Event ev)
+void record(Event ev, uint8_t extra)
 {
     Entry e;
     memset(&e, 0, sizeof(e));
@@ -71,6 +71,7 @@ void record(Event ev)
     e.mv       = (uint16_t)M5.Power.getBatteryVoltage();
     e.pct      = (int8_t)M5.Power.getBatteryLevel();
     e.ev       = (uint8_t)ev;
+    e.extra    = extra;
     // Use VBUS voltage (PM1 regs 0x24/0x25) to detect external power.
     // isCharging() reads a GPIO that goes high on charge-complete, giving false
     // negatives while USB is connected. reg 0x04 is only valid on other boards.
@@ -86,7 +87,7 @@ void record(Event ev)
 void dump()
 {
     static const char* EV_NAMES[] = {
-        "BOOT     ", "DISP_SLP ", "PWR_OFF  ", "WAKE     ", "DEEP_SLP "
+        "BOOT     ", "DISP_SLP ", "PWR_OFF  ", "WAKE     ", "DEEP_SLP ", "BAD_RESET"
     };
 
     puts("[BatLog] --- battery history (oldest first) ---");
@@ -132,6 +133,11 @@ void dump()
                       (int)e.pct, (int)e.mv,
                       dbuf,
                       e.charging == 1 ? " CHG" : "");
+        if (e.ev == BAD_RESET) {
+            static const char* const REASONS[] = {"?", "poweron", "ext", "sw", "PANIC", "INT_WDT", "TASK_WDT", "WDT",
+                                                  "deepsleep", "BROWNOUT", "sdio", "usb", "jtag", "efuse", "pwr_glitch", "cpu_lockup"};
+            printf("[BatLog]            ^ reset reason: %s\n", e.extra < sizeof(REASONS) / sizeof(REASONS[0]) ? REASONS[e.extra] : "?");
+        }
 
         prev_epoch = e.epoch;
         prev_mv    = e.mv;

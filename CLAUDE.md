@@ -42,11 +42,11 @@ CPU: 240 MHz until WiFi is up (80 MHz measured ~1 s slower to connect), then `es
 
 ### WiFi — `main/wifi.h / .cpp`
 
-Station with its own reconnect (immediate retry, then 0.5 s doubling to 30 s). `WIFI_PS_MAX_MODEM`, listen interval 10, 11 dBm. Static IP is optional (menuconfig). **WPA3-SAE is compiled out** (`CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n`): with the router's WPA3 transition mode the first auth attempt often stalled ~4 s (disconnect reason 2); WPA2 connects in ~1.2 s. `esp_wifi_set_storage(RAM)`: no credential writes to flash.
+Station with its own reconnect (immediate retry, then 0.5 s doubling to 30 s). Power save is **off while the screen is on** and `WIFI_PS_MAX_MODEM` (listen interval 10) only while it is off (`wifi::setPowerSave`): with modem sleep every speaker reply waited ~1 s for the radio to wake, so polls took 1.3-7 s and button presses queued behind them. 11 dBm (20 dBm measured no better). Static IP is optional (menuconfig). **WPA3-SAE is compiled out** (`CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n`): with the router's WPA3 transition mode the first auth attempt often stalled ~4 s (disconnect reason 2); WPA2 connects in ~1.2 s. `esp_wifi_set_storage(RAM)`: no credential writes to flash.
 
 ### Sonos SOAP client — `main/sonos.h / .cpp`, `main/didl.h / .cpp`
 
-Keep-alive `esp_http_client` POST to `http://<SONOS_IP>:1400/MediaRenderer/AVTransport/Control`, retried once (an idle socket may have been closed). Response capped at 8 KB. Call from one task only.
+Keep-alive `esp_http_client` (3 s timeout) POST to `http://<SONOS_IP>:1400/MediaRenderer/AVTransport/Control`, retried once (an idle socket may have been closed). Response capped at 8 KB. Call from one task only.
 
 - `play()` / `pause()` / `next()` / `toggle()` (queries state first).
 - `getNowPlaying()` calls `GetPositionInfo` + `GetTransportInfo`.
@@ -67,7 +67,7 @@ Drives `M5.Display` (M5GFX). Landscape 240 x 135 (`setRotation(1)`). Status bar 
 
 ### Battery drain logger — `main/batlog.h / .cpp`
 
-NVS blob (namespace `batlog`, key `store`, 48-entry ring) that survives deep sleep and power-off. Records `(epoch, mV, %, event, charging)` at `BOOT`, `DISPLAY_SLEEP`, `DEEP_SLEEP`, `POWER_OFF`, `WAKE`. The NVS partition keeps its Arduino-era offset, so old history survives. Hold Button B at boot to clear it (not after a deep-sleep wake). Analyze only non-`CHG` rows; on USB the device runs off 5 V.
+NVS blob (namespace `batlog`, key `store`, 48-entry ring) that survives deep sleep and power-off. Records `(epoch, mV, %, event, charging)` at `BOOT`, `DISPLAY_SLEEP`, `DEEP_SLEEP`, `POWER_OFF`, `WAKE`, plus `BAD_RESET` (panic / watchdog / brownout; the dump prints the reset reason) written at the start of boot: the only way to see a crash that happens on battery. The NVS partition keeps its Arduino-era offset, so old history survives. Hold Button B at boot to clear it (not after a deep-sleep wake). Analyze only non-`CHG` rows; on USB the device runs off 5 V.
 
 ### Config — `main/Kconfig.projbuild`
 

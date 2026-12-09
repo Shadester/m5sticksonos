@@ -27,7 +27,7 @@ std::string SonosClient::soap(const char* action, const std::string& innerBody)
         cfg.path              = CONTROL_PATH;
         cfg.method            = HTTP_METHOD_POST;
         cfg.transport_type    = HTTP_TRANSPORT_OVER_TCP;
-        cfg.timeout_ms        = 6000;
+        cfg.timeout_ms        = 3000; // LAN replies take ~0.1 s; a stall should not block the buttons for long
         cfg.keep_alive_enable = true;
         cfg.buffer_size       = 1024;
         cfg.event_handler     = onEvent;

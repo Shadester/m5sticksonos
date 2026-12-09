@@ -106,7 +106,7 @@ void start(ChangeCb cb)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_MAX_MODEM));     // radio wakes only at beacons
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));          // responsive while the screen is on; see setPowerSave()
     ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(44));          // 11 dBm; speaker/router is nearby
 }
 
@@ -116,6 +116,13 @@ bool waitUp(uint32_t timeoutMs)
 }
 
 bool isUp() { return xEventGroupGetBits(s_events) & UP_BIT; }
+
+// With modem sleep the radio only listens every listen_interval beacons (~1 s), so every
+// reply from the speaker waited for the next wake-up: Sonos requests took 1.3-7 s.
+void setPowerSave(bool saving)
+{
+    esp_wifi_set_ps(saving ? WIFI_PS_MAX_MODEM : WIFI_PS_NONE);
+}
 
 uint32_t downForMs()
 {

@@ -20,6 +20,7 @@
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_pm.h"
+#include "esp_system.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -60,7 +61,16 @@ enum class Ev : uint8_t { BtnA, BtnB, Poll, Tick, DisplaySleep, DeepSleep, WifiU
 
 static QueueHandle_t s_q;
 
-static void post(Ev e) { xQueueSend(s_q, &e, 0); }
+static volatile bool s_pollQueued; // a slow poll must not let more pile up behind it
+
+static void post(Ev e)
+{
+    if (e == Ev::Poll) {
+        if (s_pollQueued) return;
+        s_pollQueued = true;
+    }
+    xQueueSend(s_q, &e, 0);
+}
 
 static esp_timer_handle_t makeTimer(const char* name, Ev ev)
 {
@@ -216,6 +226,7 @@ static void enterScreenOff()
     esp_timer_stop(s_tStatus);
     sonos.close(); // an idle socket keeps lwIP timers (and so the CPU) waking
     esp_timer_start_once(s_tDeep, DEEP_SLEEP_AFTER_US);
+    wifi::setPowerSave(true); // nothing to send: let the radio sleep between beacons
 
     // Buttons wake the chip from automatic light sleep.
     gpio_wakeup_enable(BTN_A_GPIO, GPIO_INTR_LOW_LEVEL);
@@ -230,6 +241,7 @@ static void wakeScreen()
     ESP_LOGI(TAG, "screen on");
     M5.Display.setBrightness(NORMAL_BRIGHTNESS);
     M5.Display.wakeup();
+    wifi::setPowerSave(false);
     s_state = State::Awake;
     updateLock();
     ui.invalidate();
@@ -327,6 +339,7 @@ static void eventLoop()
             onButton(ev);
             break;
         case Ev::Poll:
+            s_pollQueued = false;
             if (s_state == State::Awake) refresh();
             break;
         case Ev::Tick:
@@ -393,6 +406,15 @@ extern "C" void app_main(void)
     ESP_LOGI(TAG, "M5 Sonos Remote starting");
 
     BatLog::begin();
+    // Black box: a crash, watchdog or brownout reset is invisible on battery, so log it.
+    switch (esp_reset_reason()) {
+    case ESP_RST_PANIC: case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT:
+    case ESP_RST_BROWNOUT: case ESP_RST_PWR_GLITCH: case ESP_RST_CPU_LOCKUP:
+        BatLog::record(BatLog::BAD_RESET, (uint8_t)esp_reset_reason());
+        break;
+    default:
+        break;
+    }
     // The standby timer expired: nobody is using it, cut all rails.
     if (wake == ESP_SLEEP_WAKEUP_TIMER && !onExternalPower()) enterPowerOff();
     // Not after a deep-sleep wake: there Button B may be the wake press.

@@ -24,10 +24,11 @@ enum Event : uint8_t {
     POWER_OFF     = 2,
     WAKE          = 3,
     DEEP_SLEEP    = 4,
+    BAD_RESET     = 5, // abnormal reset (crash, watchdog, brownout); `extra` = esp_reset_reason_t
 };
 
 void begin();            // load NVS buffer into RAM
-void record(Event ev);   // sample battery + clock, append entry, persist
+void record(Event ev, uint8_t extra = 0); // sample battery + clock, append entry, persist
 void dump();             // print history oldest→newest to Serial
 void clear();            // wipe all history from NVS
 
