@@ -1,0 +1,49 @@
+menu "Sonos Remote"
+
+    config SONOS_WIFI_SSID
+        string "WiFi SSID"
+        default "YourSSID"
+
+    config SONOS_WIFI_PASSWORD
+        string "WiFi password"
+        default "YourPassword"
+
+    config SONOS_SPEAKER_IP
+        string "Sonos speaker IP (must be the group coordinator)"
+        default "192.168.1.x"
+
+    config SONOS_SPEAKER_PORT
+        int "Sonos speaker port"
+        default 1400
+
+    config SONOS_TIMEZONE
+        string "POSIX timezone for the clock"
+        default "PST8PDT,M3.2.0,M11.1.0"
+
+    config SONOS_STATIC_IP
+        bool "Use a static IP (skips DHCP, faster connect)"
+        default n
+        help
+            Pick an address outside the DHCP pool, or reserve it.
+
+    config SONOS_STATIC_IP_ADDR
+        string "Static IP address"
+        depends on SONOS_STATIC_IP
+        default "192.168.1.50"
+
+    config SONOS_STATIC_GATEWAY
+        string "Gateway"
+        depends on SONOS_STATIC_IP
+        default "192.168.1.1"
+
+    config SONOS_STATIC_NETMASK
+        string "Netmask"
+        depends on SONOS_STATIC_IP
+        default "255.255.255.0"
+
+    config SONOS_STATIC_DNS
+        string "DNS server"
+        depends on SONOS_STATIC_IP
+        default "192.168.1.1"
+
+endmenu

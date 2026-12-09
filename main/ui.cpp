@@ -1,5 +1,7 @@
 #include "ui.h"
 #include <M5Unified.h>
+#include <cstdlib>
+#include <cstring>
 #include <time.h>
 
 // Colour palette
@@ -50,7 +52,7 @@ void SonosUI::render(const NowPlaying& np)
     if (!_initialised) return;
     // Failed query (UNKNOWN) or track change in progress: keep what is on screen
     // instead of painting "(no title)".
-    if (np.title.length() == 0 && (np.state == TransportState::UNKNOWN ||
+    if (np.title.empty() && (np.state == TransportState::UNKNOWN ||
                                    np.state == TransportState::TRANSITIONING)) return;
     if (np != _last) {
         _last = np;
@@ -61,7 +63,7 @@ void SonosUI::render(const NowPlaying& np)
     }
 }
 
-void SonosUI::showStatus(const String& msg)
+void SonosUI::showStatus(const char* msg)
 {
     if (!_initialised) return;
     M5.Display.fillScreen(BG_COLOR);
@@ -84,7 +86,9 @@ void SonosUI::drawStatusBar()
     if (!_initialised) return;
 
     struct tm t;
-    bool      timeSynced = getLocalTime(&t, 0);
+    time_t    now        = time(nullptr);
+    bool      timeSynced = now > 1000000000; // SNTP (or the RTC after deep sleep) has set it
+    if (timeSynced) localtime_r(&now, &t);
     int       curMin     = timeSynced ? t.tm_hour * 60 + t.tm_min : -1;
     int32_t batSum = 0;
     for (int i = 0; i < 5; i++) batSum += M5.Power.getBatteryLevel();
@@ -122,7 +126,7 @@ void SonosUI::drawStatusBar()
 
     // --- Battery (right) ---
     if (batPct >= 0) {
-        char buf[8];
+        char buf[16];
         if (charging) {
             snprintf(buf, sizeof(buf), "+%d%%", (int)batPct);
         } else {
@@ -161,14 +165,14 @@ void SonosUI::drawScreen(const NowPlaying& np)
     const int albumH  = M5.Display.fontHeight();
 
     // Decide title line count (1 or 2) by measuring the first word fit.
-    const String& titleStr = np.title.length() > 0 ? np.title : "(no title)";
+    const std::string titleStr = np.title.empty() ? "(no title)" : np.title;
     M5.Display.setFont(&fonts::DejaVu24);
     M5.Display.setTextSize(1);
-    int titleLines = (M5.Display.textWidth(titleStr) <= TEXT_W) ? 1 : 2;
+    int titleLines = (M5.Display.textWidth(titleStr.c_str()) <= TEXT_W) ? 1 : 2;
 
     const int GAP = 3;
-    const bool showArtist = np.artist.length() > 0;
-    const bool showAlbum  = np.album.length()  > 0;
+    const bool showArtist = !np.artist.empty();
+    const bool showAlbum  = !np.album.empty();
 
     int blockH = titleLines * titleH
                + (showArtist ? GAP + artistH : 0)
@@ -273,7 +277,7 @@ void SonosUI::drawStateIcon(TransportState state, int cx, int cy, int size)
 }
 
 // Byte index of the next UTF-8 character boundary after index i.
-static int nextCharBoundary(const String& s, int i)
+static int nextCharBoundary(const std::string& s, int i)
 {
     i++;
     while (i < (int)s.length() && (s[i] & 0xC0) == 0x80) i++;
@@ -281,21 +285,21 @@ static int nextCharBoundary(const String& s, int i)
 }
 
 // Byte index of the previous UTF-8 character boundary before index i.
-static int prevCharBoundary(const String& s, int i)
+static int prevCharBoundary(const std::string& s, int i)
 {
     i--;
     while (i > 0 && (s[i] & 0xC0) == 0x80) i--;
     return i;
 }
 
-int SonosUI::drawWrapped(const String& text, int x, int& cursorY,
+int SonosUI::drawWrapped(const std::string& text, int x, int& cursorY,
                           int maxWidth, int maxLines, const lgfx::IFont* font)
 {
     M5.Display.setFont(font);
     M5.Display.setTextSize(1);
     const int lineH = M5.Display.fontHeight();
 
-    if (text.length() == 0) return 0;
+    if (text.empty()) return 0;
 
     int       lines = 0;
     int       pos   = 0;
@@ -311,31 +315,31 @@ int SonosUI::drawWrapped(const String& text, int x, int& cursorY,
         int breakAt = -1; // last space inside the fitting prefix
         while (end < len) {
             int next = nextCharBoundary(text, end);
-            if (M5.Display.textWidth(text.substring(pos, next)) > maxWidth) break;
+            if (M5.Display.textWidth(text.substr(pos, next - pos).c_str()) > maxWidth) break;
             if (text[end] == ' ') breakAt = end;
             end = next;
         }
         if (end == pos) end = nextCharBoundary(text, pos); // guarantee progress
 
-        String chunk;
+        std::string chunk;
         if (end >= len) {                   // remainder fits entirely
-            chunk = text.substring(pos, len);
+            chunk = text.substr(pos);
             pos   = len;
         } else if (lines == maxLines - 1) { // out of lines: truncate + ellipsis
             while (end > pos &&
-                   M5.Display.textWidth(text.substring(pos, end) + "…") > maxWidth) {
+                   M5.Display.textWidth((text.substr(pos, end - pos) + "…").c_str()) > maxWidth) {
                 end = prevCharBoundary(text, end);
             }
-            chunk = text.substring(pos, end) + "…";
+            chunk = text.substr(pos, end - pos) + "…";
             pos   = len;
         } else {
             if (breakAt > pos) end = breakAt; // prefer word boundary
-            chunk = text.substring(pos, end);
+            chunk = text.substr(pos, end - pos);
             pos   = end;
         }
 
         M5.Display.setCursor(x, cursorY);
-        M5.Display.print(chunk);
+        M5.Display.print(chunk.c_str());
         cursorY += lineH;
         lines++;
     }

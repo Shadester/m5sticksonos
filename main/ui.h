@@ -1,6 +1,7 @@
 #pragma once
 #include <M5Unified.h>
-#include "sonos.h"
+#include <string>
+#include "nowplaying.h"
 
 class SonosUI {
 public:
@@ -20,7 +21,7 @@ public:
     void drawStatusBar();
 
     // Shows a full-screen status message (WiFi connecting, error, etc.)
-    void showStatus(const String& msg);
+    void showStatus(const char* msg);
 
 private:
     NowPlaying _last;
@@ -37,6 +38,6 @@ private:
     // Wraps text into at most maxLines lines of maxWidth pixels each.
     // UTF-8 aware; measures with textWidth(). Returns the number of lines
     // written; advances cursorY.
-    int drawWrapped(const String& text, int x, int& cursorY,
+    int drawWrapped(const std::string& text, int x, int& cursorY,
                     int maxWidth, int maxLines, const lgfx::IFont* font);
 };

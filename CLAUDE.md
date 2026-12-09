@@ -4,91 +4,79 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+Native ESP-IDF v5.5 (`idf.py`), not PlatformIO. Activate the environment first; on this machine the IDF Python env is built on **Python 3.13** (the system `python3` is newer and has no IDF env), so put that interpreter first on `PATH`:
+
 ```bash
-~/.platformio/penv/bin/pio run                              # compile
-~/.platformio/penv/bin/pio run -t upload                    # compile + flash
-~/.platformio/penv/bin/pio device monitor                   # serial monitor (115200 baud)
-~/.platformio/penv/bin/pio run -t upload && ~/.platformio/penv/bin/pio device monitor
+export PATH=$HOME/.local/share/uv/python/cpython-3.13.5-macos-aarch64-none/bin:$PATH
+. ~/esp/esp-idf-v5.5.4/export.sh
+idf.py build
+idf.py -p /dev/cu.usbmodem1101 flash
 ```
 
-Use the full path — the `rtk` hook rewrites `pio` to `rtk pio`, but `rtk` is not on PATH in this shell.
-
-If `platformio.ini` changes (board ID, new lib), run `pio run` first to fetch dependencies before flashing.
+- Serial monitor needs a TTY (`idf.py monitor`); from a script, read the port with pyserial and open it with `dtr=False, rts=False` so opening does not reset the chip.
+- Resetting from a script: `python -m esptool --chip esp32s3 -p <port> --after hard_reset read_mac` with the **IDF** Python (`~/.espressif/python_env/idf5.5_py3.13_env/bin/python`). Do not hammer DTR/RTS by hand in a loop; it can leave the chip unresponsive until the USB cable is replugged.
+- In deep sleep or power-off the USB port disappears; flashing then needs a button press (wakes it) and a retry loop.
+- Host check for parsing: `c++ -std=c++17 -Imain test/didl_test.cpp main/didl.cpp -o /tmp/didl_test && /tmp/didl_test`.
+- Config: `sdkconfig.secrets` (gitignored, template `sdkconfig.secrets.example`) is merged into `sdkconfig` only when `sdkconfig` is generated: `rm -f sdkconfig && idf.py reconfigure` after editing it or `sdkconfig.defaults`.
 
 ## Architecture
 
-Single-purpose ESP32-S3 firmware: M5Stick as a Sonos remote. Three layers, five source files.
+Single-purpose ESP32-S3 firmware: M5StickS3 as a Sonos remote. One application task blocks on a FreeRTOS event queue (`main/main.cpp`); GPIO ISRs, `esp_timer` timers and WiFi events post `Ev` values to it. While the screen is off the queue is empty, so automatic light sleep (`esp_pm`) runs and WiFi stays associated.
 
-### Sonos SOAP client — `src/sonos.h` / `src/sonos.cpp`
+### Event loop and power states — `main/main.cpp`
 
-All speaker communication is HTTP POST to `http://<SONOS_IP>:1400/MediaRenderer/AVTransport/Control` with a SOAP envelope. Uses Arduino `HTTPClient` + `WiFiClient`.
+`app_main()`: clears RTC/hold state left by deep sleep, NVS init, `setenv TZ`, `M5.begin()` (IMU/mic/spk disabled, 5 V boost rail off), BatLog, UI, buttons, timers, `wifi::start()`, SNTP, first Sonos query, then `esp_pm_configure()` and `eventLoop()`.
 
-- `soapRequest(action, innerBody)` — private helper; builds envelope, POSTs, returns raw response body (capped at 8 KB).
-- `play()` / `pause()` / `next()` — simple control commands.
-- `toggle()` — calls `getState()` then plays or pauses.
-- `getNowPlaying()` — calls `GetPositionInfo` + `GetTransportInfo`. Parses:
-  - `<RelTime>` / `<TrackDuration>` → `elapsedSec` / `durationSec` (via `hmsToSeconds()`; -1 for streams/unknown)
-  - `<TrackMetaData>` DIDL-Lite blob (double HTML-unescaped) → `title`, `artist`, `album`
-  - Falls back to `<r:streamContent>` (`"Artist - Title"` format) for radio streams
-- `htmlUnescape()` — decodes named entities *and* numeric character references (`&#39;`, `&#xE9;`). **Order matters:** `&amp;` is decoded last so each call strips exactly one escape level (the function is applied twice: once to the blob, once to the fields).
-- `between(src, openTag, closeTag)` — substring helper used by all parsing; no XML library.
+Events: `BtnA`, `BtnB`, `Poll` (3 s, screen on only), `Tick` (30 s status bar), `DisplaySleep`, `DeepSleep`, `WifiUp`, `WifiDown`, `DumpLog`, `ClearLog`.
 
-`NowPlaying` holds `title`, `artist`, `album`, `state`, `elapsedSec`, `durationSec`. `operator==` compares only the first four — **progress fields are intentionally excluded** so advancing position doesn't trigger a full `drawScreen()` repaint.
+Power states on battery (idle counts from the last press; Sonos polling does not reset it):
+- **Awake (0-30 s):** screen on, Sonos polled every 3 s. An `ESP_PM_NO_LIGHT_SLEEP` lock is held (backlight PWM and LCD SPI need it).
+- **Screen off (30-90 s):** `enterScreenOff()` stops polling, closes the HTTP socket, releases the lock. The CPU light-sleeps automatically; WiFi stays connected. Buttons wake it (`gpio_wakeup_enable`, level-low). The wake press only wakes; it does not play/pause.
+- **Deep sleep (90 s - 2 h):** `enterDeepSleep()` stops WiFi, cuts the LCD rail (PM1 GPIO2, reg 0x11 bit 2), suspends the IMU (BMI270 0x68), holds backlight GPIO38 low, arms ext1 wake on GPIO11/12 and a 2 h timer. Wake from a button is a reboot.
+- **Power-off:** a timer wake calls `M5.Power.powerOff()` (PM1 cuts all rails). Only the side power button wakes it.
+- **On USB** (`getVBUSVoltage() > 2000`, not `isCharging()`): the lock stays held (USB-Serial-JTAG dies in light sleep) and `DeepSleep` re-arms every 10 s instead of sleeping. A task answers serial keys (any key dumps the BatLog, `c` clears it) and re-dumps every 15 s.
 
-### UI renderer — `src/ui.h` / `src/ui.cpp`
+Buttons use a level-triggered GPIO interrupt (so the same pin is the light-sleep wake source). The ISR disables itself and posts; a timer re-arms it after release (debounce). `M5.update()` is not used.
 
-Drives `M5.Display` (LovyanGFX via M5Unified). **Landscape 240 × 135** (`setRotation(1)`), button on the right.
+CPU: 240 MHz until WiFi is up (80 MHz measured ~1 s slower to connect), then `esp_pm_configure` with min = max = 80 MHz (no DFS: LCD SPI and backlight PWM use the APB clock) and light sleep on.
 
-Layout (top → bottom):
-- **Status bar** (18 px): state glyph (▶/⏸/■) + clock + battery %
-- **Separator line** (1 px)
-- **Content area**: text block vertically centred between separator and progress bar
-  - Title — `DejaVu24`, white, up to 2 lines
-  - Artist — `DejaVu18`, light grey, 1 line
-  - Album — `DejaVu12`, dim grey, 1 line
-- **Progress bar** (5 px, bottom): state-coloured fill over a dim track; hidden for streams (`durationSec <= 0`)
+### WiFi — `main/wifi.h / .cpp`
 
-Key methods:
-- `render(np)` — ignores an empty-title `UNKNOWN`/`TRANSITIONING` result (failed query or track change); otherwise if `np != _last` calls `drawScreen()` (full repaint); otherwise only refreshes status bar and progress bar independently. Diff-based to avoid flicker.
-- `drawScreen(np)` — measures title line count first, computes block height, centres vertically, paints all three text fields, then forces status bar + progress repaint.
-- `drawProgressBar(np)` — skips redraw if `fillW == _lastFillW` (pixel-level diff).
-- `drawStatusBar()` — skips redraw unless clock minute or battery % changed (5 % hysteresis). Draws the state glyph via `drawStateIcon()`.
-- `drawWrapped(text, x, cursorY, maxWidth, maxLines, font)` — **UTF-8 aware**: advances by character boundary (`nextCharBoundary`), measures with `textWidth()`, breaks at spaces, ellipsis-truncates the last line with a real `…`.
-- `showStatus(msg)` — full-screen status (WiFi connecting, error). Resets all diff state.
-- `invalidate()` — resets diff state so next `render()` forces a full repaint (called after display wake).
+Station with its own reconnect (immediate retry, then 0.5 s doubling to 30 s). `WIFI_PS_MAX_MODEM`, listen interval 10, 11 dBm. Static IP is optional (menuconfig). **WPA3-SAE is compiled out** (`CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n`): with the router's WPA3 transition mode the first auth attempt often stalled ~4 s (disconnect reason 2); WPA2 connects in ~1.2 s. `esp_wifi_set_storage(RAM)`: no credential writes to flash.
 
-### Glue — `src/main.cpp`
+### Sonos SOAP client — `main/sonos.h / .cpp`, `main/didl.h / .cpp`
 
-`setup()`: `M5.begin()` (IMU/mic/spk disabled), `M5.Power.setExtOutput(false)` (5 V boost rail off — no Grove/5 V peripheral), `ui.begin()`, WiFi connect, NTP sync, initial Sonos query. CPU set to 80 MHz after WiFi connects (setting it before made connects ~1 s slower). Connect time is logged. BSSID/channel caching and early retry were both tried and measured no faster; slow connects are a ~4 s first-auth timeout (disconnect reason 2).
+Keep-alive `esp_http_client` POST to `http://<SONOS_IP>:1400/MediaRenderer/AVTransport/Control`, retried once (an idle socket may have been closed). Response capped at 8 KB. Call from one task only.
 
-`loop()`:
-1. `M5.update()` — required by M5Unified every loop for button debounce.
-2. If display is asleep: `esp_light_sleep_start()` until button press or deep-sleep deadline; wakes → `wakeDisplay()`.
-3. Stage 2 (90 s total idle): `enterDeepSleep()` — LCD rail off (PM1 GPIO2), IMU suspended, backlight pin held low, ext1 wake on Button A/B (GPIO 11/12) → reboot into `setup()`. After 2 h asleep a timer wake calls `M5.Power.powerOff()` — PM1 cuts all rails; wake via **side power button** → cold boot.
-4. Stage 1 (30 s idle): `enterDisplaySleep()` — display off. Front Button A/B still wake the device here. ESP-IDF does not maintain WiFi in light sleep, so a longer nap may need a reconnect; only boot shows the `WiFi...` screen.
-5. Button A → `sonos.toggle()` + immediate display refresh.
-6. Button B → `sonos.next()` + 300 ms delay + display refresh.
-7. Every 3 s → `sonos.getNowPlaying()` + `ui.render()`.
-8. WiFi watchdog — retries every 10 s if connection drops.
+- `play()` / `pause()` / `next()` / `toggle()` (queries state first).
+- `getNowPlaying()` calls `GetPositionInfo` + `GetTransportInfo`.
+- Parsing lives in `didl.cpp` (pure C++, host-tested): `<RelTime>` / `<TrackDuration>` (-1 for streams), `<TrackMetaData>` DIDL-Lite blob (unescaped at two levels), fallback to `<r:streamContent>` ("Artist - Title") for radio.
+- `didl::unescape` decodes named and numeric references. **Order matters:** `&amp;` last so each call strips exactly one level.
+- No XML library; `between()` string helpers. Keep it that way.
 
-Power optimisations: 80 MHz CPU, `WIFI_PS_MAX_MODEM` (radio wakes only at DTIM beacons), 11 dBm TX, brightness 40, IMU/mic/spk off, 5 V boost rail disabled, staged sleep (display off + light sleep → deep sleep → PM1 power-off).
+`NowPlaying` (`main/nowplaying.h`): `operator==` compares title/artist/album/state only. **Progress fields are excluded on purpose**; adding them would repaint the whole screen every poll.
 
-### Battery drain logger — `src/batlog.h` / `src/batlog.cpp`
+### UI renderer — `main/ui.h / .cpp`
 
-NVS-persisted circular buffer (48 entries, 580 B) that survives full PM1 power-off.
-Records `(epoch, mV, mA, %, event, charging)` at: `BOOT`, `DISPLAY_SLEEP`, `DEEP_SLEEP`,
-`POWER_OFF`, `WAKE`. Printed to serial on every boot and on demand (any key over serial; `c` also
-clears). Hold BtnB at boot to clear history. Analyze only non-`CHG` rows — while USB is
-connected the device runs off USB 5 V and drain numbers are meaningless.
+Drives `M5.Display` (M5GFX). Landscape 240 x 135 (`setRotation(1)`). Status bar (18 px: state glyph, clock, battery %), separator, text block (title DejaVu24 up to 2 lines, artist DejaVu18, album DejaVu12) centred above a 5 px progress bar (hidden for streams).
 
-### Config — `src/config.h` (gitignored)
+- `render(np)`: ignores an empty-title `UNKNOWN`/`TRANSITIONING` result (failed query or track change) so the screen never shows `(no title)` for that; full `drawScreen()` only if `np != _last`, else just status and progress bars.
+- `drawWrapped()` is UTF-8 aware (never splits a multibyte character, real `…` ellipsis).
+- `showStatus(msg)` full-screen message (boot `WiFi...`, `No WiFi`); `invalidate()` forces the next full repaint (after screen wake).
+- The clock uses `time()`; valid once SNTP set it (the RTC keeps it across deep sleep).
 
-Holds `WIFI_SSID`, `WIFI_PASSWORD`, `SONOS_IP`, `SONOS_PORT`, and optionally a static IP (`WIFI_STATIC_IP`/`GATEWAY`/`SUBNET`/`DNS`). Template is `src/config.example.h`.
+### Battery drain logger — `main/batlog.h / .cpp`
+
+NVS blob (namespace `batlog`, key `store`, 48-entry ring) that survives deep sleep and power-off. Records `(epoch, mV, %, event, charging)` at `BOOT`, `DISPLAY_SLEEP`, `DEEP_SLEEP`, `POWER_OFF`, `WAKE`. The NVS partition keeps its Arduino-era offset, so old history survives. Hold Button B at boot to clear it (not after a deep-sleep wake). Analyze only non-`CHG` rows; on USB the device runs off 5 V.
+
+### Config — `main/Kconfig.projbuild`
+
+`SONOS_WIFI_SSID`, `SONOS_WIFI_PASSWORD`, `SONOS_SPEAKER_IP`, `SONOS_SPEAKER_PORT`, `SONOS_TIMEZONE`, optional static IP. Credentials go in `sdkconfig.secrets` (gitignored).
 
 ## Key constraints
 
-- **Board ID:** `platformio.ini` targets `esp32-s3-devkitc-1` with M5 S3 flags. If the board is a different variant, update the board ID (code is unaffected). M5Unified logs the detected model on serial at boot.
-- **No XML library:** all parsing uses `between()` string helpers. Keep it that way — flash footprint matters.
-- **`SONOS_IP` must be the group coordinator.** If grouped speakers show wrong metadata, this is the cause.
-- **`operator==` excludes progress fields** by design. Do not add `elapsedSec`/`durationSec` to the comparison — it would cause a full screen repaint every poll cycle.
-- **Language server warnings** (`Arduino.h` not found, `String` unknown, etc.) are from the host clang LSP and are not real — PlatformIO's ESP32 toolchain resolves them.
+- **`SONOS_SPEAKER_IP` must be the group coordinator.** If grouped speakers show wrong metadata, this is the cause.
+- **`NowPlaying::operator==` excludes progress fields** by design.
+- **Do not enable DFS** (min CPU below max) without checking the display: LCD SPI and backlight PWM come from the APB clock and M5GFX does not take PM locks.
+- **Do not make serial output blocking** for a missing host: the console is USB-Serial-JTAG with no driver installed; keep it that way so writes drop instead of blocking on battery.
+- **Language server warnings** (`esp_*.h` not found, etc.) from a host clang LSP are not real; the Xtensa toolchain resolves them.

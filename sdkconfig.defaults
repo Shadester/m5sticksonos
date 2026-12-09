@@ -1,0 +1,33 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash: 8 MB QIO. Octal PSRAM is on the chip but unused, so left uninitialised.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+
+# Boot at 240 MHz: WiFi connects faster. app_main drops to 80 MHz after connecting.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Console on the native USB-Serial-JTAG port (same port Arduino CDC used).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Automatic light sleep (power_save example); keeps WiFi associated.
+# Not PM_SLP_DISABLE_GPIO: button wake and the backlight hold need the pins.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_PM_SLP_IRAM_OPT=y
+CONFIG_PM_RTOS_IDLE_OPT=y
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=y
+
+# Smaller image: only this app's needs.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_LWIP_SNTP_MAX_SERVERS=1
+
+# The access points offer WPA3-SAE; with it the first auth attempt often stalls ~4 s
+# (hunt-and-peck) before disconnect reason 2. WPA2-PSK connects without that.
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n

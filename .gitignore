@@ -1,8 +1,11 @@
-# Real credentials — never commit
-src/config.h
+# ESP-IDF build artefacts
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
 
-# PlatformIO build artefacts
+# Real credentials — never commit
+sdkconfig.secrets
+
+# Legacy PlatformIO build cache (safe to delete)
 .pio/
-.pioenvs/
-.piolibdeps/
-src/idf_component.yml

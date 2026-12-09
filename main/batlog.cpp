@@ -1,6 +1,6 @@
 #include "batlog.h"
 #include <M5Unified.h>
-#include <Preferences.h>
+#include "nvs.h"
 #include <time.h>
 #include <string.h>
 #include <stdio.h>
@@ -39,20 +39,23 @@ static Store s;
 // ---------------------------------------------------------------------------
 static void persist()
 {
-    Preferences prefs;
-    prefs.begin(NVS_NS, false);
-    prefs.putBytes(NVS_KEY, &s, sizeof(s));
-    prefs.end();
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, NVS_KEY, &s, sizeof(s));
+    nvs_commit(h);
+    nvs_close(h);
 }
 
 // ---------------------------------------------------------------------------
 void begin()
 {
     memset(&s, 0, sizeof(s));
-    Preferences prefs;
-    prefs.begin(NVS_NS, true);
-    prefs.getBytes(NVS_KEY, &s, sizeof(s));
-    prefs.end();
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        size_t len = sizeof(s);
+        nvs_get_blob(h, NVS_KEY, &s, &len);
+        nvs_close(h);
+    }
     // Discard blob if magic mismatches (struct changed) or data is corrupt.
     if (s.magic != MAGIC || s.head >= CAP || s.count > CAP) {
         memset(&s, 0, sizeof(s));
@@ -86,10 +89,10 @@ void dump()
         "BOOT     ", "DISP_SLP ", "PWR_OFF  ", "WAKE     ", "DEEP_SLP "
     };
 
-    Serial.println("[BatLog] --- battery history (oldest first) ---");
+    puts("[BatLog] --- battery history (oldest first) ---");
     if (s.count == 0) {
-        Serial.println("[BatLog] (empty — run on battery then reconnect USB)");
-        Serial.println("[BatLog] ---");
+        puts("[BatLog] (empty — run on battery then reconnect USB)");
+        puts("[BatLog] ---");
         return;
     }
 
@@ -107,7 +110,7 @@ void dump()
         const Entry& e = s.e[(oldest + i) % CAP];
         const char* evname = (e.ev < sizeof(EV_NAMES) / sizeof(EV_NAMES[0])) ? EV_NAMES[e.ev] : "?        ";
 
-        char tbuf[20] = "------ --:--:--";
+        char tbuf[32] = "------ --:--:--";
         if (e.epoch > 1000000000UL) {
             struct tm t;
             time_t ts = (time_t)e.epoch;
@@ -120,11 +123,11 @@ void dump()
         char dbuf[26] = "                        ";
         if (i > 0 && prev_epoch > 1000000000UL && e.epoch > 1000000000UL) {
             float   dm = (float)((int32_t)e.epoch - (int32_t)prev_epoch) / 60.0f;
-            int32_t dv = (int32_t)e.mv - (int32_t)prev_mv;
+            int     dv = (int)e.mv - (int)prev_mv;
             snprintf(dbuf, sizeof(dbuf), "(+%6.1fm %+5dmV)", dm, dv);
         }
 
-        Serial.printf("[BatLog] %s  %s %3d%% %4dmV  %s%s\n",
+        printf("[BatLog] %s  %s %3d%% %4dmV  %s%s\n",
                       tbuf, evname,
                       (int)e.pct, (int)e.mv,
                       dbuf,
@@ -147,12 +150,12 @@ void dump()
         float hours   = (float)(last_epoch - first_epoch) / 3600.0f;
         float pct_hr  = (float)(first_pct - last_pct)  / hours;
         float mv_hr   = (float)((int32_t)first_mv - (int32_t)last_mv) / hours;
-        Serial.printf("[BatLog] Summary: %+d%% over %.1fh = %+.1f%%/h (~%+.0fmV/h, non-CHG rows)\n",
+        printf("[BatLog] Summary: %+d%% over %.1fh = %+.1f%%/h (~%+.0fmV/h, non-CHG rows)\n",
                       (int)(first_pct - last_pct), hours, pct_hr, mv_hr);
     } else {
-        Serial.println("[BatLog] Summary: not enough discharging data yet");
+        puts("[BatLog] Summary: not enough discharging data yet");
     }
-    Serial.println("[BatLog] ---");
+    puts("[BatLog] ---");
 }
 
 void clear()
