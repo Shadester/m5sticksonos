@@ -36,7 +36,7 @@ Power states on battery (idle counts from the last press; Sonos polling does not
 - **Power-off:** a timer wake calls `M5.Power.powerOff()` (PM1 cuts all rails). Only the side power button wakes it.
 - **On USB** (`getVBUSVoltage() > 2000`, not `isCharging()`): the lock stays held (USB-Serial-JTAG dies in light sleep) and `DeepSleep` re-arms every 10 s instead of sleeping. A task answers serial keys (any key dumps the BatLog, `c` clears it) and re-dumps every 15 s.
 
-Buttons use a level-triggered GPIO interrupt (so the same pin is the light-sleep wake source). The ISR disables itself and posts; a timer re-arms it after release (debounce). `M5.update()` is not used.
+Buttons use a level-triggered GPIO interrupt (so the same pin is the light-sleep wake source). The ISR disables itself and posts; a timer re-arms it after release (debounce). `M5.update()` is not used. IDF isolates every GPIO in light sleep (input off, no pull), so `initButtons()` sets `gpio_sleep_set_direction(INPUT)` + `gpio_sleep_set_pull_mode(PULLUP_ONLY)` on both pins: without that a press cannot wake the chip. The ISR also stamps `s_lastPressUs`; the `DisplaySleep` handler re-arms instead of sleeping if a press is newer than 30 s (a press queued behind the timer event would otherwise only wake the screen).
 
 CPU: 240 MHz until WiFi is up (80 MHz measured ~1 s slower to connect), then `esp_pm_configure` with min = max = 80 MHz (no DFS: LCD SPI and backlight PWM use the APB clock) and light sleep on.
 
@@ -58,7 +58,7 @@ Keep-alive `esp_http_client` POST to `http://<SONOS_IP>:1400/MediaRenderer/AVTra
 
 ### UI renderer — `main/ui.h / .cpp`
 
-Drives `M5.Display` (M5GFX). Landscape 240 x 135 (`setRotation(1)`). Status bar (18 px: state glyph, clock, battery %), separator, text block (title DejaVu24 up to 2 lines, artist DejaVu18, album DejaVu12) centred above a 5 px progress bar (hidden for streams).
+Drives `M5.Display` (M5GFX). Landscape 240 x 135 (`setRotation(1)`). Status bar (18 px: state glyph, clock, battery %), separator, text block (title DejaVu24 up to 2 lines, artist DejaVu18, album DejaVu12) centred above a 5 px progress bar (hidden for streams). **DejaVu is ASCII-only** (other characters draw as boxes): a line with any non-ASCII character switches to `efontJA_24/16/12` (`fontFor()`), and the truncation ellipsis is `...` for ASCII lines, `…` otherwise. The efont data makes the app ~2.5 MB, so `partitions.csv` gives the app 4 MB.
 
 - `render(np)`: ignores an empty-title `UNKNOWN`/`TRANSITIONING` result (failed query or track change) so the screen never shows `(no title)` for that; full `drawScreen()` only if `np != _last`, else just status and progress bars.
 - `drawWrapped()` is UTF-8 aware (never splits a multibyte character, real `…` ellipsis).

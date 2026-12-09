@@ -104,7 +104,7 @@ idf.py -p /dev/cu.usbmodemXXXX flash            # compile + flash
 idf.py -p /dev/cu.usbmodemXXXX monitor          # serial monitor (Ctrl-] to exit)
 ```
 
-The M5Stack libraries (M5Unified, M5GFX) are fetched by the IDF component manager on the first build. The partition table keeps the NVS offset used by earlier (Arduino) builds, so the battery log survives re-flashing.
+The M5Stack libraries (M5Unified, M5GFX) are fetched by the IDF component manager on the first build. The partition table keeps the NVS offset used by earlier (Arduino) builds, so the battery log survives re-flashing. The app partition is 4 MB because the wide-coverage fonts (used for titles with characters like `Æ`, `ö`, `é`) are large.
 
 Parsing has a host-side check: `c++ -std=c++17 -Imain test/didl_test.cpp main/didl.cpp -o /tmp/didl_test && /tmp/didl_test`.
 

@@ -87,6 +87,7 @@ static esp_pm_lock_handle_t s_noSleep;
 static bool                 s_lockHeld;
 static volatile bool        s_usb;           // VBUS present; refreshed on every event
 static bool                 s_noWifiShown;
+static volatile int64_t     s_lastPressUs;   // set in the ISR: when the user last pressed a button
 
 // VBUS voltage decides external power: isCharging() reads a GPIO that goes high
 // on "charge complete", so it is wrong while USB is connected and the cell is full.
@@ -113,6 +114,7 @@ static void IRAM_ATTR buttonIsr(void* arg)
 {
     auto* b = static_cast<Button*>(arg);
     gpio_intr_disable(b->pin);
+    s_lastPressUs = esp_timer_get_time();
     BaseType_t woken = pdFALSE;
     xQueueSendFromISR(s_q, &b->ev, &woken);
     if (woken) portYIELD_FROM_ISR();
@@ -135,6 +137,10 @@ static void initButtons()
         io.pull_up_en   = GPIO_PULLUP_ENABLE;
         io.intr_type    = GPIO_INTR_LOW_LEVEL;
         ESP_ERROR_CHECK(gpio_config(&io));
+        // IDF isolates every GPIO in light sleep (input off, no pull) unless told otherwise;
+        // without this a press cannot wake the chip.
+        gpio_sleep_set_direction(b.pin, GPIO_MODE_INPUT);
+        gpio_sleep_set_pull_mode(b.pin, GPIO_PULLUP_ONLY);
 
         esp_timer_create_args_t a = {};
         a.callback = rearmButton;
@@ -327,7 +333,13 @@ static void eventLoop()
             if (s_state == State::Awake) ui.drawStatusBar();
             break;
         case Ev::DisplaySleep:
-            if (s_state == State::Awake) enterScreenOff();
+            if (s_state != State::Awake) break;
+            // A press can be queued behind this event (the task was busy): it must not
+            // lose to the timer, or it would only wake the screen it just turned off.
+            if (int64_t idle = esp_timer_get_time() - s_lastPressUs; idle < DISPLAY_SLEEP_US)
+                esp_timer_start_once(s_tDisplay, DISPLAY_SLEEP_US - idle);
+            else
+                enterScreenOff();
             break;
         case Ev::DeepSleep:
             if (s_state != State::ScreenOff) break;
@@ -427,6 +439,7 @@ extern "C" void app_main(void)
 
     if (s_usb) xTaskCreate(serialTask, "serial", 3072, nullptr, 1, nullptr);
 
+    s_lastPressUs = esp_timer_get_time();
     markActivity();
     restartPollTimer();
     esp_timer_start_periodic(s_tStatus, STATUS_PERIOD_US);

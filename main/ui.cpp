@@ -25,6 +25,21 @@ static const int PROG_H     = 5;           // progress bar height (px)
 static const int PROG_Y     = 135 - PROG_H; // pinned to bottom row
 
 // ---------------------------------------------------------------------------
+// Fonts: DejaVu looks best but only has ASCII (anything else draws as a box).
+// A line with any other character switches to efont (Latin, Greek, Cyrillic, kana, kanji).
+// ---------------------------------------------------------------------------
+static bool isAscii(const std::string& s)
+{
+    for (unsigned char c : s) if (c >= 0x80) return false;
+    return true;
+}
+
+static const lgfx::IFont* fontFor(const std::string& s, const lgfx::IFont* ascii, const lgfx::IFont* wide)
+{
+    return isAscii(s) ? ascii : wide;
+}
+
+// ---------------------------------------------------------------------------
 // Initialisation
 // ---------------------------------------------------------------------------
 void SonosUI::invalidate()
@@ -155,18 +170,22 @@ void SonosUI::drawScreen(const NowPlaying& np)
 
     M5.Display.fillRect(0, CONTENT_Y0, W, H - CONTENT_Y0, BG_COLOR);
 
+    const std::string titleStr = np.title.empty() ? "(no title)" : np.title;
+    const lgfx::IFont* titleFont  = fontFor(titleStr,  &fonts::DejaVu24, &fonts::efontJA_24);
+    const lgfx::IFont* artistFont = fontFor(np.artist, &fonts::DejaVu18, &fonts::efontJA_16);
+    const lgfx::IFont* albumFont  = fontFor(np.album,  &fonts::DejaVu12, &fonts::efontJA_12);
+
     // Pre-measure how many lines title will occupy so we can centre the block.
-    M5.Display.setFont(&fonts::DejaVu24);
     M5.Display.setTextSize(1);
+    M5.Display.setFont(titleFont);
     const int titleH  = M5.Display.fontHeight(); // px per line
-    M5.Display.setFont(&fonts::DejaVu18);
+    M5.Display.setFont(artistFont);
     const int artistH = M5.Display.fontHeight();
-    M5.Display.setFont(&fonts::DejaVu12);
+    M5.Display.setFont(albumFont);
     const int albumH  = M5.Display.fontHeight();
 
     // Decide title line count (1 or 2) by measuring the first word fit.
-    const std::string titleStr = np.title.empty() ? "(no title)" : np.title;
-    M5.Display.setFont(&fonts::DejaVu24);
+    M5.Display.setFont(titleFont);
     M5.Display.setTextSize(1);
     int titleLines = (M5.Display.textWidth(titleStr.c_str()) <= TEXT_W) ? 1 : 2;
 
@@ -184,20 +203,20 @@ void SonosUI::drawScreen(const NowPlaying& np)
 
     // Title — DejaVu24, white, up to 2 lines
     M5.Display.setTextColor(TITLE_COLOR, BG_COLOR);
-    drawWrapped(titleStr, TEXT_X0, y, TEXT_W, 2, &fonts::DejaVu24);
+    drawWrapped(titleStr, TEXT_X0, y, TEXT_W, 2, titleFont);
 
     // Artist — DejaVu18, light grey, 1 line
     if (showArtist) {
         y += GAP;
         M5.Display.setTextColor(ARTIST_COLOR, BG_COLOR);
-        drawWrapped(np.artist, TEXT_X0, y, TEXT_W, 1, &fonts::DejaVu18);
+        drawWrapped(np.artist, TEXT_X0, y, TEXT_W, 1, artistFont);
     }
 
     // Album — DejaVu12, dim, 1 line
     if (showAlbum) {
         y += GAP;
         M5.Display.setTextColor(ALBUM_COLOR, BG_COLOR);
-        drawWrapped(np.album, TEXT_X0, y, TEXT_W, 1, &fonts::DejaVu12);
+        drawWrapped(np.album, TEXT_X0, y, TEXT_W, 1, albumFont);
     }
 
     // Force full repaint of status bar and progress bar.
@@ -300,6 +319,7 @@ int SonosUI::drawWrapped(const std::string& text, int x, int& cursorY,
     const int lineH = M5.Display.fontHeight();
 
     if (text.empty()) return 0;
+    const std::string ellipsis = isAscii(text) ? "..." : "…"; // DejaVu has no U+2026
 
     int       lines = 0;
     int       pos   = 0;
@@ -327,10 +347,10 @@ int SonosUI::drawWrapped(const std::string& text, int x, int& cursorY,
             pos   = len;
         } else if (lines == maxLines - 1) { // out of lines: truncate + ellipsis
             while (end > pos &&
-                   M5.Display.textWidth((text.substr(pos, end - pos) + "…").c_str()) > maxWidth) {
+                   M5.Display.textWidth((text.substr(pos, end - pos) + ellipsis).c_str()) > maxWidth) {
                 end = prevCharBoundary(text, end);
             }
-            chunk = text.substr(pos, end - pos) + "…";
+            chunk = text.substr(pos, end - pos) + ellipsis;
             pos   = len;
         } else {
             if (breakAt > pos) end = breakAt; // prefer word boundary
