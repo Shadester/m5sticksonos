@@ -30,13 +30,13 @@ Single-purpose ESP32-S3 firmware: M5StickS3 as a Sonos remote. One application t
 Events: `BtnA`, `BtnB`, `Poll` (3 s, screen on only), `Tick` (30 s status bar), `DisplaySleep`, `DeepSleep`, `WifiUp`, `WifiDown`, `DumpLog`, `ClearLog`.
 
 Power states on battery (idle counts from the last press; Sonos polling does not reset it):
-- **Awake (0-30 s):** screen on, Sonos polled every 3 s. An `ESP_PM_NO_LIGHT_SLEEP` lock is held (backlight PWM and LCD SPI need it).
-- **Screen off (30-90 s):** `enterScreenOff()` stops polling, closes the HTTP socket, releases the lock. The CPU light-sleeps automatically; WiFi stays connected. Buttons wake it (`gpio_wakeup_enable`, level-low). The wake press only wakes; it does not play/pause.
-- **Deep sleep (90 s - 2 h):** `enterDeepSleep()` stops WiFi, cuts the LCD rail (PM1 GPIO2, reg 0x11 bit 2), suspends the IMU (BMI270 0x68), holds backlight GPIO38 low, arms ext1 wake on GPIO11/12 and a 2 h timer. Wake from a button is a reboot.
+- **Awake (0-60 s):** screen on, Sonos polled every 3 s. An `ESP_PM_NO_LIGHT_SLEEP` lock is held (backlight PWM and LCD SPI need it).
+- **Screen off (60-120 s):** `enterScreenOff()` stops polling, closes the HTTP socket, releases the lock. The CPU light-sleeps automatically; WiFi stays connected. Buttons wake it (`gpio_wakeup_enable`, level-low). The wake press only wakes; it does not play/pause.
+- **Deep sleep (120 s - 2 h):** `enterDeepSleep()` stops WiFi, cuts the LCD rail (PM1 GPIO2, reg 0x11 bit 2), suspends the IMU (BMI270 0x68), holds backlight GPIO38 low, arms ext1 wake on GPIO11/12 and a 2 h timer. Wake from a button is a reboot.
 - **Power-off:** a timer wake calls `M5.Power.powerOff()` (PM1 cuts all rails). Only the side power button wakes it.
 - **On USB** (`getVBUSVoltage() > 2000`, not `isCharging()`): the lock stays held (USB-Serial-JTAG dies in light sleep) and `DeepSleep` re-arms every 10 s instead of sleeping. A task answers serial keys (any key dumps the BatLog, `c` clears it) and re-dumps every 15 s.
 
-Buttons use a level-triggered GPIO interrupt (so the same pin is the light-sleep wake source). The ISR disables itself and posts; a timer re-arms it after release (debounce). `M5.update()` is not used. IDF isolates every GPIO in light sleep (input off, no pull), so `initButtons()` sets `gpio_sleep_set_direction(INPUT)` + `gpio_sleep_set_pull_mode(PULLUP_ONLY)` on both pins: without that a press cannot wake the chip. The ISR also stamps `s_lastPressUs`; the `DisplaySleep` handler re-arms instead of sleeping if a press is newer than 30 s (a press queued behind the timer event would otherwise only wake the screen).
+Buttons use a level-triggered GPIO interrupt (so the same pin is the light-sleep wake source). The ISR disables itself and posts; a timer re-arms it after release (debounce). `M5.update()` is not used. IDF isolates every GPIO in light sleep (input off, no pull), so `initButtons()` sets `gpio_sleep_set_direction(INPUT)` + `gpio_sleep_set_pull_mode(PULLUP_ONLY)` on both pins: without that a press cannot wake the chip. The ISR also stamps `s_lastPressUs`; the `DisplaySleep` handler re-arms instead of sleeping if a press is newer than 60 s (a press queued behind the timer event would otherwise only wake the screen).
 
 CPU: 240 MHz until WiFi is up (80 MHz measured ~1 s slower to connect), then `esp_pm_configure` with min = max = 80 MHz (no DFS: LCD SPI and backlight PWM use the APB clock) and light sleep on.
 
