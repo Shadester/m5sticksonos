@@ -108,11 +108,13 @@ void SonosUI::drawStatusBar()
     int32_t batSum = 0;
     for (int i = 0; i < 5; i++) batSum += M5.Power.getBatteryLevel();
     int32_t   batPct   = batSum / 5;
-    bool      charging = M5.Power.isCharging();
+    // On USB the charger lifts the cell voltage 30-60 mV, which reads as +5-7 %: not the charge level.
+    // VBUS (not isCharging(), which flips once the cell is full) decides.
+    bool      charging = M5.Power.getVBUSVoltage() > 2000;
 
     bool batChanged = (charging != _lastCharging) ||
-                      (batPct < 0 && _lastBatPct >= 0) ||
-                      (batPct >= 0 && abs(batPct - _lastBatPct) >= 5);
+                      (!charging && ((batPct < 0 && _lastBatPct >= 0) ||
+                                     (batPct >= 0 && abs(batPct - _lastBatPct) >= 5)));
     if (curMin == _lastClockMin && !batChanged) return;
     _lastClockMin = curMin;
     _lastBatPct   = batPct;
@@ -139,15 +141,12 @@ void SonosUI::drawStatusBar()
         M5.Display.print("--:--");
     }
 
-    // --- Battery (right) ---
+    // --- Battery (right): percent on battery, "USB" while plugged in ---
     if (batPct >= 0) {
         char buf[16];
-        if (charging) {
-            snprintf(buf, sizeof(buf), "+%d%%", (int)batPct);
-        } else {
-            snprintf(buf, sizeof(buf), "%d%%", (int)batPct);
-        }
-        uint32_t col = (batPct <= 20) ? BAT_LOW_COLOR : BAT_OK_COLOR;
+        if (charging) snprintf(buf, sizeof(buf), "USB");
+        else          snprintf(buf, sizeof(buf), "%d%%", (int)batPct);
+        uint32_t col = (!charging && batPct <= 20) ? BAT_LOW_COLOR : BAT_OK_COLOR;
         M5.Display.setTextColor(col, BG_COLOR);
         int textW = strlen(buf) * 12;
         M5.Display.setCursor(W - textW - 2, 1);
