@@ -28,10 +28,13 @@ private:
     bool       _initialised  = false;
     int        _lastClockMin  = -1;
     int32_t    _lastBatPct    = -2; // -2 = never drawn
-    bool       _lastCharging  = false;
+    int        _lastBatMode   = -1;
+    float      _batPct        = -1; // smoothed percent, -1 = none yet
+    int        _batMode       = -1;
     int        _lastFillW     = -1; // -1 = never drawn
 
     void drawScreen(const NowPlaying& np);
+    int  readBatteryPercent(int& mode); // 0 battery, 1 charging, 2 plugged in and full; -1 on error
     void drawProgressBar(const NowPlaying& np);
     void drawStateIcon(TransportState state, int x, int y, int size);
 

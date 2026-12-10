@@ -58,9 +58,10 @@ Keep-alive `esp_http_client` (3 s timeout) POST to `http://<SONOS_IP>:1400/Media
 
 ### UI renderer — `main/ui.h / .cpp`
 
-Drives `M5.Display` (M5GFX). Landscape 240 x 135 (`setRotation(1)`). Status bar (18 px: state glyph, clock, battery %), separator, text block (title DejaVu24 up to 2 lines, artist DejaVu18, album DejaVu12) centred above a 5 px progress bar (hidden for streams). **DejaVu is ASCII-only** (other characters draw as boxes): a line with any non-ASCII character switches to `efontJA_24/16/12` (`fontFor()`), and the truncation ellipsis is `...` for ASCII lines, `…` otherwise. The efont data makes the app ~2.5 MB, so `partitions.csv` gives the app 4 MB.
+Drives `M5.Display` (M5GFX). Landscape 240 x 135 (`setRotation(1)`). Status bar (18 px: state glyph, clock, battery), separator, text block (title DejaVu24 up to 2 lines, artist DejaVu18, album DejaVu12) centred above a 5 px progress bar (hidden for streams). **DejaVu is ASCII-only** (other characters draw as boxes): a line with any non-ASCII character switches to `efontJA_24/16/12` (`fontFor()`), and the truncation ellipsis is `...` for ASCII lines, `…` otherwise. The efont data makes the app ~2.5 MB, so `partitions.csv` gives the app 4 MB.
 
 - `render(np)`: ignores an empty-title `UNKNOWN`/`TRANSITIONING` result (failed query or track change) so the screen never shows `(no title)` for that; full `drawScreen()` only if `np != _last`, else just status and progress bars.
+- Battery (`readBatteryPercent()`): there is no fuel gauge, only the cell voltage, so the percentage is an estimate: 3.30 V = 0 %, 4.10 V = 100 % (fitted to this unit; the charger stops near 4.10 V), +30 mV allowance for the awake load on battery, -40 mV for the charger lift while charging, smoothed (EMA). Display: `NN%` on battery, `+NN%` while charging, `FULL` when plugged in and the charger is done. Raw voltage on USB read 5-7 points high, which is why the old number jumped when unplugged.
 - `drawWrapped()` is UTF-8 aware (never splits a multibyte character, real `…` ellipsis).
 - `showStatus(msg)` full-screen message (boot `WiFi...`, `No WiFi`); `invalidate()` forces the next full repaint (after screen wake).
 - The clock uses `time()`; valid once SNTP set it (the RTC keeps it across deep sleep).

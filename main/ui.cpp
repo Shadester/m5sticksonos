@@ -94,6 +94,39 @@ void SonosUI::showStatus(const char* msg)
 }
 
 // ---------------------------------------------------------------------------
+// Battery percentage. The cell has no fuel gauge: only its voltage is known, and the
+// voltage moves with load and charging. Fitted to this unit's readings:
+//   3.30 V = 0 %, 4.10 V = 100 % (the charger stops at about 4.10 V).
+//   awake on battery: WiFi and backlight pull the voltage ~30 mV below its rested value
+//   charging: the charger lifts it ~40 mV (30-60 mV seen)
+// Smoothed so the number drifts instead of jumping; unplugging or plugging in restarts it.
+// ---------------------------------------------------------------------------
+static constexpr int EMPTY_MV     = 3300;
+static constexpr int FULL_MV      = 4100;
+static constexpr int LOAD_SAG_MV  = 30;
+static constexpr int CHARGE_LIFT_MV = 40;
+
+int SonosUI::readBatteryPercent(int& mode)
+{
+    int sum = 0;
+    for (int i = 0; i < 5; i++) sum += M5.Power.getBatteryVoltage();
+    int mv = sum / 5;
+    if (mv <= 0) { mode = 0; return -1; } // read error
+
+    bool onUsb = M5.Power.getVBUSVoltage() > 2000;
+    mode = !onUsb ? 0 : (M5.Power.isCharging() ? 1 : 2);
+
+    int adj = (mode == 0) ? mv + LOAD_SAG_MV : (mode == 1) ? mv - CHARGE_LIFT_MV : mv;
+    float target = (adj - EMPTY_MV) * 100.0f / (FULL_MV - EMPTY_MV);
+    target = target < 0 ? 0 : (target > 100 ? 100 : target);
+
+    if (_batPct < 0 || mode != _batMode) _batPct = target;   // first reading, or plugged/unplugged
+    else                                 _batPct += 0.3f * (target - _batPct);
+    _batMode = mode;
+    return (int)(_batPct + 0.5f);
+}
+
+// ---------------------------------------------------------------------------
 // Status strip: time (left) + battery (right)
 // ---------------------------------------------------------------------------
 void SonosUI::drawStatusBar()
@@ -105,20 +138,15 @@ void SonosUI::drawStatusBar()
     bool      timeSynced = now > 1000000000; // SNTP (or the RTC after deep sleep) has set it
     if (timeSynced) localtime_r(&now, &t);
     int       curMin     = timeSynced ? t.tm_hour * 60 + t.tm_min : -1;
-    int32_t batSum = 0;
-    for (int i = 0; i < 5; i++) batSum += M5.Power.getBatteryLevel();
-    int32_t   batPct   = batSum / 5;
-    // On USB the charger lifts the cell voltage 30-60 mV, which reads as +5-7 %: not the charge level.
-    // VBUS (not isCharging(), which flips once the cell is full) decides.
-    bool      charging = M5.Power.getVBUSVoltage() > 2000;
+    int mode; // 0 on battery, 1 charging, 2 plugged in and full
+    int pct = readBatteryPercent(mode);
 
-    bool batChanged = (charging != _lastCharging) ||
-                      (!charging && ((batPct < 0 && _lastBatPct >= 0) ||
-                                     (batPct >= 0 && abs(batPct - _lastBatPct) >= 5)));
+    // Redraw when the minute or the shown text changes (a few points of drift are not worth a repaint).
+    bool batChanged = (mode != _lastBatMode) || abs(pct - _lastBatPct) >= 2;
     if (curMin == _lastClockMin && !batChanged) return;
     _lastClockMin = curMin;
-    _lastBatPct   = batPct;
-    _lastCharging = charging;
+    _lastBatPct   = pct;
+    _lastBatMode  = mode;
 
     const int W = M5.Display.width();
 
@@ -141,12 +169,13 @@ void SonosUI::drawStatusBar()
         M5.Display.print("--:--");
     }
 
-    // --- Battery (right): percent on battery, "USB" while plugged in ---
-    if (batPct >= 0) {
+    // --- Battery (right) ---
+    if (pct >= 0) {
         char buf[16];
-        if (charging) snprintf(buf, sizeof(buf), "USB");
-        else          snprintf(buf, sizeof(buf), "%d%%", (int)batPct);
-        uint32_t col = (!charging && batPct <= 20) ? BAT_LOW_COLOR : BAT_OK_COLOR;
+        if (mode == 2)      snprintf(buf, sizeof(buf), "FULL");
+        else if (mode == 1) snprintf(buf, sizeof(buf), "+%d%%", pct);
+        else                snprintf(buf, sizeof(buf), "%d%%", pct);
+        uint32_t col = (mode == 0 && pct <= 20) ? BAT_LOW_COLOR : BAT_OK_COLOR;
         M5.Display.setTextColor(col, BG_COLOR);
         int textW = strlen(buf) * 12;
         M5.Display.setCursor(W - textW - 2, 1);
