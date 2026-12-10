@@ -212,6 +212,26 @@ static void markActivity()
     esp_timer_start_once(s_tDisplay, DISPLAY_SLEEP_US);
 }
 
+// The audio codec (ES8311, I2C 0x18) is powered but unused. Put it in power-down (the
+// suspend sequence of Everest's reference driver). It keeps the state through light and
+// deep sleep, so once per boot is enough. The amplifier is already off (M5Unified drives
+// PM1 GPIO3 low at boot) and mic/speaker are not initialised (M5.config below).
+static void powerDownAudioCodec()
+{
+    static constexpr uint8_t ES8311 = 0x18;
+    uint8_t id = M5.In_I2C.readRegister8(ES8311, 0xFD, 100000); // CHIP_ID1
+    ESP_LOGI(TAG, "ES8311 chip id 0x%02x (expect 0x83)", id);
+    if (id != 0x83) return; // not there: do not write to an unknown device
+    static constexpr uint8_t seq[][2] = {
+        {0x32, 0x00}, {0x17, 0x00}, {0x0E, 0xFF}, {0x12, 0x02}, {0x14, 0x00}, {0x0D, 0xFA},
+        {0x15, 0x00}, {0x37, 0x08}, {0x02, 0x10}, {0x00, 0x00}, {0x00, 0x1F}, {0x01, 0x30},
+        {0x01, 0x00}, {0x45, 0x00}, {0x0D, 0xFC}, {0x02, 0x00},
+    };
+    bool ok = true;
+    for (const auto& w : seq) ok &= M5.In_I2C.writeRegister8(ES8311, w[0], w[1], 100000);
+    ESP_LOGI(TAG, "ES8311 power-down %s", ok ? "done" : "had I2C errors");
+}
+
 // ---------------------------------------------------------------------------
 // Power transitions
 // ---------------------------------------------------------------------------
@@ -403,6 +423,7 @@ extern "C" void app_main(void)
     cfg.internal_spk = false; // unused
     M5.begin(cfg);
     M5.Power.setExtOutput(false); // no Grove/5 V peripheral: 5 V boost rail off
+    powerDownAudioCodec();
     ESP_LOGI(TAG, "M5 Sonos Remote starting");
 
     BatLog::begin();

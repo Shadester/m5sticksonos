@@ -25,7 +25,7 @@ Single-purpose ESP32-S3 firmware: M5StickS3 as a Sonos remote. One application t
 
 ### Event loop and power states — `main/main.cpp`
 
-`app_main()`: clears RTC/hold state left by deep sleep, NVS init, `setenv TZ`, `M5.begin()` (IMU/mic/spk disabled, 5 V boost rail off), BatLog, UI, buttons, timers, `wifi::start()`, SNTP, first Sonos query, then `esp_pm_configure()` and `eventLoop()`.
+`app_main()`: clears RTC/hold state left by deep sleep, NVS init, `setenv TZ`, `M5.begin()` (IMU/mic/spk disabled, 5 V boost rail off), `powerDownAudioCodec()` (ES8311 at I2C 0x18: checks chip id 0x83, then the reference suspend sequence; it keeps that state through light and deep sleep; PA/amp is already off via PM1 GPIO3), BatLog, UI, buttons, timers, `wifi::start()`, SNTP, first Sonos query, then `esp_pm_configure()` and `eventLoop()`.
 
 Events: `BtnA`, `BtnB`, `Poll` (3 s, screen on only), `Tick` (30 s status bar), `DisplaySleep`, `DeepSleep`, `WifiUp`, `WifiDown`, `DumpLog`, `ClearLog`.
 
