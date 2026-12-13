@@ -28,7 +28,7 @@ Front button plays/pauses; side button skips. It talks directly to the Sonos spe
 - 📊 **Progress bar** — live track position, updated every 3 seconds; hides automatically for radio streams
 - ⏯️ **Transport state** — ▶ / ⏸ / ■ glyph in the status bar, colored green / amber / grey
 - 🔋 **Clock & battery** — status strip always shows time and battery level
-- 😴 **Staged sleep** — screen off after 60 s idle (WiFi stays connected through automatic light sleep, so a button press is instant), deep sleep after 120 s on battery (front buttons wake it and it reconnects), full power-off after 2 h (side power button wakes with a cold boot). On USB the device never sleeps deeper than screen off.
+- 😴 **Staged sleep** — screen off after 60 s idle (WiFi stays connected through automatic light sleep, so a button press is instant), deep sleep after 120 s on battery (front buttons wake it and it reconnects), full power-off after 1 h (side power button wakes with a cold boot). On USB the device never sleeps deeper than screen off.
 - 🍃 **Low power** — 80 MHz CPU, automatic light sleep, dimmed display (brightness 40), WiFi max modem sleep, 11 dBm TX power, WPA2 (the WPA3 handshake stalled connects), 5 V boost rail, PSRAM and IMU/mic/speaker off
 - 📈 **Battery drain log** — a circular log in NVS that survives power-off, printed over serial (see below)
 
@@ -42,7 +42,7 @@ Any **[M5StickS3](https://shop.m5stack.com/products/m5sticks3-esp32s3-mini-iot-d
 |--------|--------|
 | Front (M5 logo) | Play / Pause |
 | Side / top edge | Next track |
-| Side power button | Wake from the 2 h power-off (cold boot) |
+| Side power button | Wake from the 1 h power-off (cold boot) |
 | Side button (next) held at boot | Clear the battery log |
 
 ---
@@ -153,8 +153,8 @@ Idle time counts from the last button press, boot or wake. Sonos polling does no
 |---|---|---|---|---|
 | 0–60 s | Awake | connected, polls Sonos every 3 s | on | n/a |
 | 60–120 s | Light sleep (automatic) | stays connected, wakes at beacons | off | front buttons, instant |
-| 120 s – 2 h | Deep sleep | off | off, LCD power cut | front buttons: reboot, `WiFi...`, then the track (that press only wakes) |
-| after 2 h | Power-off | off | off | side power button (cold boot) |
+| 120 s – 1 h | Deep sleep | off | off, LCD power cut | front buttons: reboot, `WiFi...`, then the track (that press only wakes) |
+| after 1 h | Power-off | off | off | side power button (cold boot) |
 
 On USB the screen still turns off at 60 s, but the CPU stays awake and the stick never sleeps deeper or powers off.
 

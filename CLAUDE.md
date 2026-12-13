@@ -32,7 +32,7 @@ Events: `BtnA`, `BtnB`, `Poll` (3 s, screen on only), `Tick` (30 s status bar), 
 Power states on battery (idle counts from the last press; Sonos polling does not reset it):
 - **Awake (0-60 s):** screen on, Sonos polled every 3 s. An `ESP_PM_NO_LIGHT_SLEEP` lock is held (backlight PWM and LCD SPI need it).
 - **Screen off (60-120 s):** `enterScreenOff()` stops polling, closes the HTTP socket, releases the lock. The CPU light-sleeps automatically; WiFi stays connected. Buttons wake it (`gpio_wakeup_enable`, level-low). The wake press only wakes; it does not play/pause.
-- **Deep sleep (120 s - 2 h):** `enterDeepSleep()` stops WiFi, cuts the LCD rail (PM1 GPIO2, reg 0x11 bit 2), suspends the IMU (BMI270 0x68), holds backlight GPIO38 low, arms ext1 wake on GPIO11/12 and a 2 h timer. Wake from a button is a reboot.
+- **Deep sleep (120 s - 1 h):** `enterDeepSleep()` stops WiFi, cuts the LCD rail (PM1 GPIO2, reg 0x11 bit 2), suspends the IMU (BMI270 0x68), holds backlight GPIO38 low, arms ext1 wake on GPIO11/12 and a 1 h timer. Wake from a button is a reboot.
 - **Power-off:** a timer wake calls `M5.Power.powerOff()` (PM1 cuts all rails). Only the side power button wakes it.
 - **On USB** (`getVBUSVoltage() > 2000`, not `isCharging()`): the lock stays held (USB-Serial-JTAG dies in light sleep) and `DeepSleep` re-arms every 10 s instead of sleeping. A task answers serial keys (any key dumps the BatLog, `c` clears it) and re-dumps every 15 s.
 

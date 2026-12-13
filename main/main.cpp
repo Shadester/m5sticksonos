@@ -7,8 +7,8 @@
 // Power states on battery (idle time counts from the last button press):
 //   AWAKE      0-60 s    screen on, polls Sonos every 3 s, no light sleep
 //   SCREEN_OFF 60-120 s  screen off, polling stopped, automatic light sleep
-//   deep sleep 120 s-2 h WiFi off, LCD rail off; front buttons wake via reboot
-//   power-off  after 2 h PM1 cuts all rails; only the side power button wakes it
+//   deep sleep 120 s-1 h WiFi off, LCD rail off; front buttons wake via reboot
+//   power-off  after 1 h PM1 cuts all rails; only the side power button wakes it
 // On USB the screen still turns off, but the CPU never sleeps deeper.
 #include <cstdio>
 #include <cstdlib>
@@ -44,7 +44,7 @@ static constexpr int64_t  STATUS_PERIOD_US    = 30 * SEC;
 static constexpr int64_t  DISPLAY_SLEEP_US    = 60 * SEC; // idle until the screen turns off
 static constexpr int64_t  DEEP_SLEEP_AFTER_US = 60 * SEC; // then this long until deep sleep (120 s idle)
 static constexpr int64_t  USB_RECHECK_US      = 10 * SEC; // deep sleep is skipped on USB; look again
-static constexpr uint64_t STANDBY_MAX_US      = 2ULL * 3600 * SEC; // deep sleep, then PM1 power-off
+static constexpr uint64_t STANDBY_MAX_US      = 1ULL * 3600 * SEC; // deep sleep, then PM1 power-off
 static constexpr uint32_t WIFI_BOOT_WAIT_MS   = 15000;
 static constexpr uint32_t NO_WIFI_AFTER_MS    = 10000;    // disconnected this long: say so
 static constexpr int      CHARGER_DUMP_TICKS  = 150;      // 100 ms ticks: re-dump log every 15 s on USB
